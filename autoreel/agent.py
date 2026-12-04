@@ -13,8 +13,8 @@ import json
 import random
 from pathlib import Path
 
-from . import copywriter, log, sources, trends
-from .compose import compose, pick_music
+from . import copywriter, log, sources, trends, variety, visuals
+from .compose import compose, pick_music, style_for
 from .db import DB
 from .ff import grab_frames
 from .finder import find_moments
@@ -49,6 +49,7 @@ class Agent:
         self.downloads = cfg.paths.data / "downloads"
         self.work = cfg.paths.data / "work"
         self.renders = cfg.paths.data / "renders"
+        self.scenes = visuals.Scenes(cfg, self.llm, self.db)
 
     # ------------------------------------------------------------ judging
     def judge(self, video: Path, start: float, end: float, item, voice: str, topic=None, hint: str = "") -> dict:
@@ -99,6 +100,12 @@ class Agent:
                 continue
             seed = seed_for(ch.name, item.source_id, m.start)
             copy = copywriter.write(self.llm, item, verdict, ch.voice, seed, topic=topic)
+            recent = variety.recent_meta(self.db, ch.name)
+            copy, similar = variety.fresh_title(copy, [r.get("title", "") for r in recent])
+            layouts, frames = self.cfg.compose.get("layouts"), self.cfg.compose.get("frames")
+            look = variety.look_seed(seed, lambda s: style_for(s, layouts, frames)["layout"],
+                                     [(r.get("style") or {}).get("layout") for r in recent])
+            style = style_for(look, layouts, frames)
             original, _, salt = self._audio(item)
             music = pick_music(self.cfg.paths.music, random.Random(seed)) if salt == 2 else None
             music_credit = self._music_credit(music)
@@ -107,14 +114,33 @@ class Agent:
             out_dir = self.renders / ch.name
             out_dir.mkdir(parents=True, exist_ok=True)
             out = out_dir / f"{seed:08x}.mp4"
-            compose(video, m.start, m.end, copy, credit, out, self.cfg, seed, music,
+            scene = None
+            if self.scenes.roll(ch, "shorts_share", seed):
+                sec = self.scenes.intro_seconds(ch, seed)
+                if (m.end - m.start) + sec <= self.cfg.shorts.get("max_seconds", 58):
+                    lines = [str(item.year) if item.year else "", copy["hook_line1"], copy["hook_line2"]]
+                    if topic is not None:
+                        lines.append(topic.title[:28])
+                    facts = f"{item.title} {item.year or ''} {item.text or ''} {' '.join(copy.get('beats') or [])}"
+                    scene = self.scenes.make(ch, "opener", lines, facts, seed, out_dir / f"{seed:08x}.scene.mp4", sec)
+            body = out.with_name(out.stem + ".body.mp4") if scene else out
+            compose(video, m.start, m.end, copy, credit, body, self.cfg, look, music,
                     original_audio=original, label=label, year=item.year)
+            if scene:
+                visuals.prepend(scene.path, body, out, self.cfg)
+                body.unlink(missing_ok=True)
+                scene.path.unlink(missing_ok=True)
+            ai_media = scene.ai_media if scene else visuals.NONE
             meta = {
                 "title": copy["title"], "hook": [copy["hook_line1"], copy["hook_line2"]],
                 "keyword": copy.get("keyword"), "beats": copy.get("beats", []), "copy_source": copy.get("source"),
                 "packaging_score": copy.get("score"), "alternates": copy.get("alternates", []),
-                "description": copywriter.description(copy, item, music_credit, list(ch.tags),
-                                                      topic.url if topic else None),
+                "description": visuals.add_note(
+                    copywriter.description(copy, item, music_credit, list(ch.tags), topic.url if topic else None),
+                    ai_media, visuals.settings(self.cfg, ch).get("describe", True)),
+                "ai_media": ai_media, "scenes": [scene.look] if scene else [],
+                "style": {"layout": style["layout"], "frame": style["frame"], "accent": style["accent"]},
+                "variety_note": similar,
                 "tags": list(ch.tags) + ([topic.title] if topic else []), "music": str(music) if music else None,
                 "audio": "original" if original else ("music" if music else "none"),
                 "source_title": item.title, "source_url": item.page_url, "licence": item.licence,

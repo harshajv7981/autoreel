@@ -28,6 +28,10 @@ def write_review_page(cfg, db) -> Path:
     <p class="hook">{html.escape(' / '.join(meta['hook']))}</p>
     <p class="muted">Packaging score {meta.get('packaging_score')}{''.join(
         f"<br>alt ({a['score']}): {html.escape(a['title'])} | {html.escape(a['hook'])}" for a in meta.get('alternates', []))}</p>
+    <p class="muted">AI visuals: {html.escape(str(meta.get('ai_media', 'none')))}{
+        ' (uploads with the AI disclosure)' if meta.get('ai_media') == 'realistic' else ''}{
+        ''.join(f" · {html.escape(sc.get('kind', ''))}: {html.escape(sc.get('background', ''))}" for sc in meta.get('scenes', []))}{
+        f"<br>Variety: {html.escape(meta['variety_note'])}" if meta.get('variety_note') else ''}</p>
     <pre>{html.escape(meta['description'])}</pre>
     <p class="muted">Moment {row['start']:.0f}-{row['end']:.0f}s · score {row['score']:.2f}
       · judge: {html.escape(str(judged.get('reason', '')))} · copy: {html.escape(str(meta.get('copy_source')))}</p>

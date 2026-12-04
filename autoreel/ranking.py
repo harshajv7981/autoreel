@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import copywriter, log
+from . import copywriter, log, variety, visuals
 from .compose import render_base
 from .compose.ass import ass_color, esc, rect, ts
 from .ff import duration, run
@@ -92,7 +92,11 @@ def labels_for(llm, theme: str, items: list[dict]) -> list[str]:
 
 
 def overlay_ass(title: dict, order: list[int], items_by_rank: dict, bounds: list[float], total: float,
-                accent: str, W=1080, H=1920) -> str:
+                accent: str, W=1080, H=1920, spans: list[tuple[float, float]] | None = None,
+                title_from: float = 0.0) -> str:
+    """spans: (start, end) of each item in playback order; defaults to back-to-back from bounds.
+    title_from: hide the title until here (an opener scene carries its own text)."""
+    spans = spans or list(zip(bounds[:-1], bounds[1:]))
     acc = ass_color(accent)
     l1, l2 = esc(title["line1"]), esc(title["line2"])
     kw = title.get("keyword", "")
@@ -104,11 +108,11 @@ def overlay_ass(title: dict, order: list[int], items_by_rank: dict, bounds: list
         i = title["line2"].lower().find(kw.lower())
         l2 = (esc(title["line2"][:i]) + "{\\c" + acc + "&}" + esc(title["line2"][i:i + len(kw)]) +
               "{\\c&H00FFFFFF&}" + esc(title["line2"][i + len(kw):]))
-    ev = [f"Dialogue: 2,{ts(0)},{ts(total)},Title,,0,0,0,,{{\\fad(200,0)}}{l1}\\N{l2}",
+    ev = [f"Dialogue: 2,{ts(title_from)},{ts(total)},Title,,0,0,0,,{{\\fad(200,0)}}{l1}\\N{l2}",
           f"Dialogue: 3,{ts(0)},{ts(total)},Small,,0,0,0,,{{\\an7\\pos(0,0)\\p1\\c{acc}&\\fscx0"
           f"\\t(0,{int(total * 1000)},\\fscx100)}}{rect(W, 8)}{{\\p0}}"]
     for k, rank in enumerate(order):
-        a, b = bounds[k], bounds[k + 1]
+        a, b = spans[k]
         it = items_by_rank[rank]
         big = rank == 1
         badge = f"#{rank}"
@@ -170,34 +174,75 @@ def build(agent, ch, theme: dict, seed: int) -> int | None:
                      "title": f"Top {n} {theme['name']}" + (f" ({era})" if era else ""),
                      "description": f"{n} moments from public-domain archive footage, ranked. "
                                     f"{theme.get('angle', '').capitalize()}."})
+    copy, similar = variety.fresh_title(copy, [r.get("title", "") for r in variety.recent_meta(db, ch.name)])
     hook = {"line1": copy["hook_line1"], "line2": copy["hook_line2"], "keyword": copy.get("keyword", "")}
 
     out_dir = cfg.paths.data / "renders" / ch.name
     work = cfg.paths.data / "work" / f"rank_{seed}"
     work.mkdir(parents=True, exist_ok=True)
-    parts, bounds = [], [0.0]
+    # AI scenes (stylized motion graphics): an opener and a short reveal before #1, if they fit
+    vis = visuals.settings(cfg, ch)
+    scenes = visuals.Scenes(cfg, agent.llm, db)
+    cap = cfg.shorts.get("max_seconds", 58)
+    item_total = sum(c["end"] - c["start"] for c in picks)
+    intro_s = scenes.intro_seconds(ch, seed) if vis["enabled"] and vis.get("ranking_intro", True) else 0.0
+    reveal_s = float(vis.get("reveal_seconds", 0.8)) if vis["enabled"] and vis.get("ranking_reveal", True) else 0.0
+    if item_total + intro_s + reveal_s > cap:
+        reveal_s = 0.0
+    if item_total + intro_s > cap:
+        intro_s = 0.0
+    made_scenes = []
+    if intro_s:
+        sc = scenes.make(ch, "ranking opener", [f"Top {n}", copy["hook_line1"], copy["hook_line2"], era], facts,
+                         seed, work / "intro.mp4", intro_s, enc=visuals.shorts_enc(cfg))
+        if sc:
+            made_scenes.append(("intro", sc))
+
+    parts, spans, t = [], [], 0.0
+    if made_scenes:
+        parts.append(made_scenes[0][1].path)
+        t = duration(made_scenes[0][1].path)
+    title_from = t
     for k, rank in enumerate(order):
         c = items_by_rank[rank]
+        if rank == 1 and reveal_s:
+            sc = scenes.make(ch, "reveal before number one", ["#1", f"Top {n}", c["label"]], facts, seed + 1,
+                             work / "reveal.mp4", reveal_s, enc=visuals.shorts_enc(cfg))
+            if sc:
+                made_scenes.append(("reveal", sc))
+                parts.append(sc.path)
+                t += duration(sc.path)
         year = c["row"]["year"]
         original = cfg.compose.get("audio", "original") == "original" and not (
             year and year < cfg.compose.get("mute_before_year", 1928))
         part = render_base(c["path"], c["start"], c["end"], work / f"{k:02d}.mp4", cfg, seed, None, None, original)
         parts.append(part)
-        bounds.append(bounds[-1] + duration(part))
-    (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts))
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4"], cwd=work)
-    total = bounds[-1]
+        d = duration(part)
+        spans.append((t, t + d))
+        t += d
+    total = t
     accent = rng.choice(["#FFD60A", "#4CC9F0", "#2EC4B6", "#FF8C42"])
-    (work / "overlay.ass").write_text(overlay_ass(hook, order, items_by_rank, bounds, total, accent), encoding="utf-8")
+    (work / "overlay.ass").write_text(overlay_ass(hook, order, items_by_rank, [], total, accent, spans=spans,
+                                                  title_from=title_from), encoding="utf-8")
     from .stats.render import sfx
-    sfx(bounds[1:-1], total, work / "sfx.wav", final_at=bounds[order.index(1)])
+    cuts = sorted({round(x, 3) for x in [title_from, *(a for a, _ in spans)]
+                   if 0.0 < x < total} | ({round(spans[order.index(1)][0] - reveal_s, 3)} if reveal_s else set()))
+    sfx(cuts, total, work / "sfx.wav", final_at=spans[order.index(1)][0])
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"rank_{seed:08x}.mp4"
-    run(["ffmpeg", "-y", "-i", "joined.mp4", "-i", "sfx.wav", "-filter_complex",
-         "[0:v]subtitles=filename=overlay.ass,format=yuv420p[v];[0:a][1:a]amix=inputs=2:duration=first:"
+    ins, chain = [], ""
+    for i, p_ in enumerate(parts):
+        ins += ["-i", p_.name]
+        chain += (f"[{i}:v]setsar=1,fps=30,format=yuv420p[v{i}];"
+                  f"[{i}:a]aformat=sample_rates=48000:channel_layouts=stereo[a{i}];")
+    m = len(parts)
+    chain += "".join(f"[v{i}][a{i}]" for i in range(m)) + f"concat=n={m}:v=1:a=1[cv][ca];"
+    run(["ffmpeg", "-y", *ins, "-i", "sfx.wav", "-filter_complex",
+         chain + f"[cv]subtitles=filename=overlay.ass,format=yuv420p[v];[ca][{m}:a]amix=inputs=2:duration=first:"
          "normalize=0,alimiter=limit=0.95[a]", "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset",
          cfg.compose.preset, "-crf", str(cfg.compose.crf), "-c:a", "aac", "-b:a", "160k", "-map_metadata", "-1",
          "-fflags", "+bitexact", "-movflags", "+faststart", str(out.resolve())], cwd=work)
+    ai_media = visuals.strongest(*(sc.ai_media for _, sc in made_scenes))
     for f in work.iterdir():
         f.unlink()
     work.rmdir()
@@ -206,6 +251,7 @@ def build(agent, ch, theme: dict, seed: int) -> int | None:
                      f" - {c['row']['licence']} - {c['row']['page_url']}" for r, c in items_by_rank.items()]
     desc = "\n".join([copy["description"], "", "Clips", *sources_lines, "",
                       "Footage is original archival film; edited for this channel (cut, reframed, ranked, captioned)."]
+                     + ([visuals.note(ai_media)] if vis.get("describe", True) and visuals.note(ai_media) else [])
                      + (["", " ".join("#" + re.sub(r"\W", "", t.title()) for t in list(ch.tags)[:3])] if ch.tags else []))
     meta = {"title": copy["title"], "hook": [copy["hook_line1"], copy["hook_line2"]], "keyword": copy.get("keyword"),
             "beats": [], "copy_source": copy.get("source"), "packaging_score": copy.get("score"),
@@ -213,7 +259,9 @@ def build(agent, ch, theme: dict, seed: int) -> int | None:
             "format": "ranking", "theme": theme["name"], "order": order,
             "items": [{"rank": r, "label": c["label"], "source": c["row"]["title"], "start": c["start"],
                        "end": c["end"]} for r, c in items_by_rank.items()],
-            "source_title": f"Top {n} {theme['name']}", "audio": "original+sfx"}
+            "source_title": f"Top {n} {theme['name']}", "audio": "original+sfx",
+            "ai_media": ai_media, "scenes": [dict(sc.look, role=role) for role, sc in made_scenes],
+            "variety_note": similar}
     status = "review" if cfg.review.require_approval else "approved"
     first = items_by_rank[1]
     clip_id = db.add_clip(ch.name, first["row"]["id"], 0, total, first["score"], {"reason": "ranking"}, out, meta,

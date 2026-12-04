@@ -50,8 +50,11 @@ def load_config(path: str | Path) -> Cfg:
         if rk and rk.get("enabled"):
             n = int(rk.get("items", 5))
             lo_i, hi_i = rk.get("item_seconds", [6, 9])
-            if n * hi_i > cap - 2:   # whole ranking must stay under a minute
-                rk["item_seconds"] = [min(lo_i, (cap - 2) // n - 1), (cap - 2) // n]
+            vis = {**(cfg.get("visuals") or {}), **(ch.get("visuals") or {})}
+            reserve = 2 + (3 if vis.get("enabled") and (vis.get("ranking_intro", True) or
+                                                         vis.get("ranking_reveal", True)) else 0)
+            if n * hi_i > cap - reserve:   # whole ranking (plus its scenes) must stay under a minute
+                rk["item_seconds"] = [min(lo_i, (cap - reserve) // n - 1), (cap - reserve) // n]
         ch.token = res(ch.token)
         for src in ch.sources:
             if src.get("folder"):

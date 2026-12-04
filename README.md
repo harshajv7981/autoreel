@@ -19,6 +19,7 @@ tells it with on-screen text (no voice-over), and every week stitches the best m
         │  lint: every number and name must be in the source facts; no hype, no AI tells
         ▼
  Composer  ── 9:16, 6 rotating layouts x 3 frame styles, original audio, loudness
+        │  + AI scenes on some videos (Claude-designed motion graphics), declared honestly
         ▼
  Review gate  ── review page or Telegram "ok 12" / "no 12"
         ▼
@@ -107,20 +108,36 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
   UK football are thin: most of it sits with British Pathé, the BFI, Reuters/ITN and India's Films Division,
   which claim their copies, so those sources are filtered out.
 
-## Why there's no AI label
+## AI visuals (mixed mode) and the AI label
 
-YouTube labels **realistic altered or synthetic** content: AI-generated people, voices, places or events.
-AutoReel never creates any of that:
+Real footage and real numbers stay the core. AI adds short **animated scenes** around them:
+an opener on some Shorts, an opener plus a reveal before #1 on rankings, and the intro, chapter
+and outro cards of the weekly video. Claude designs each scene (palette, pattern, shapes, kinetic
+type, camera move); `autoreel/visuals/motion.py` draws it frame by frame. Scene text has to come
+from the facts, like the captions.
 
-* footage is real archival film, only cut, reframed, graded and captioned (normal editing);
-* no AI voices, AI images, AI video, face swaps or AI "restoration"/colourisation
-  (sources mentioning those are blocked by `policy.blocked_terms`);
-* AI is only used to *pick* moments and *draft* captions, which YouTube doesn't require you to disclose;
-* each upload truthfully sets `containsSyntheticMedia: false`;
-* rendered files carry no editing-tool metadata.
+How each upload is declared:
 
-If you ever add AI voiceover or generated visuals, set the flag to `true`. YouTube can apply
-the label itself when it detects undisclosed synthetic media.
+| `visuals.realism` | What's made | `containsSyntheticMedia` | What viewers see |
+|---|---|---|---|
+| `stylized` (default) | flat motion graphics, optional illustrated backdrops | `false` (not realistic, no disclosure needed) | no AI label on the video |
+| `realistic` | photoreal backdrops from Gemini (never of people) | `true` | YouTube's AI label (overlay on Shorts) |
+| `visuals.enabled: false` | nothing | `false` | nothing |
+
+YouTube says disclosing AI "won't limit a video's audience or impact its eligibility to earn money".
+What *does* cost monetization is the channel looking mass-produced, so:
+
+* scenes only appear on a share of Shorts (`shorts_share`, `stats_share`), so the channel isn't one template;
+* each scene avoids the patterns used in the channel's recent videos;
+* titles too close to a recent upload are swapped for an alternate (`autoreel/variety.py`);
+* the caption layout is re-rolled when it matches the last two videos;
+* no AI people or presenters, no realistic fake matches of real athletes, and no distressing imagery
+  (`illustration.DISTRESS`): those are the cases YouTube demonetizes or removes.
+
+Gemini backdrops (`visuals.provider: illustration`) need `GEMINI_API_KEY` set as an environment variable.
+Gemini images carry a SynthID watermark, so YouTube may label stylized ones in the description;
+that's expected and harmless. Every description ends with one line saying which parts are AI-made
+(`visuals.describe`).
 
 ## Why it doesn't look automated
 
@@ -194,6 +211,7 @@ python run.py status
 | `compose.renderer` | `ffmpeg` (fast) or `hyperframes` (animated text; ~6x slower; Node 22+) |
 | `schedule.slots` | Local posting times; one Short per slot per channel |
 | `policy.max_clips_per_source` | Stops the channel from milking one film |
+| `visuals.*` | AI scenes: on/off, `motion` or `illustration`, `stylized` or `realistic`, how often |
 
 ## Rules the code enforces
 
@@ -233,8 +251,10 @@ autoreel/sources/          internet_archive, nasa, local + licence policy
 autoreel/finder.py         visual moment finder
 autoreel/copywriter.py     caption drafting + lint
 autoreel/compose/          ffmpeg composer, 6 ASS layouts, HyperFrames overlay
+autoreel/visuals/          AI scenes: Claude-designed motion graphics, optional Gemini backdrops
+autoreel/variety.py        anti-template checks (titles, layouts)
 autoreel/review.py         review page + Telegram approvals
 autoreel/publisher.py      scheduling + YouTube upload
 templates/hyperframes/     HTML overlay template (+ vendored GSAP)
-tests/                     48 tests, including full agent cycles and long-form builds
+tests/                     59 tests, including full agent cycles and long-form builds
 ```

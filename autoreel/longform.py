@@ -10,7 +10,7 @@ import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import copywriter, log
+from . import copywriter, log, visuals
 from .compose.ass import DOT, ass_color, esc, highlight, rect, ts
 from .ff import duration, has_audio, run
 from .llm import parse_json
@@ -196,10 +196,25 @@ def build_weekly(cfg, db, llm, ch, force: bool = False) -> int | None:
     base = sum(r["end"] - r["start"] for r in rows) + 2.5 * len(rows) + 9
     pad = max(0.0, min(lf.max_context, (lf.target_minutes * 60 - base) / (2 * len(rows))))
 
+    vis = visuals.settings(cfg, ch)
+    scenes = visuals.Scenes(cfg, llm, db)
+    made_scenes = []
+    all_facts = " ".join(f"{json.loads(r['meta'])['title']} {db.source_row(r['source_row'])['title']} "
+                         f"{db.source_row(r['source_row'])['year'] or ''}" for r in rows)
+
+    def card(out: Path, seconds: float, big: str, small: str, num: str = "", seed: int = 0, kind: str = "chapter card"):
+        """AI-designed motion card when visuals are on (stylized), else the plain text card."""
+        if vis.get("enabled") and vis.get("longform_cards", True):
+            sc = scenes.make(ch, kind, [num, big, small] if num else [big, small], f"{big} {small} {num} {all_facts}",
+                             seed, out, seconds, size=(W, H), enc=ENC)
+            if sc:
+                made_scenes.append(sc)
+                return out
+        return render_card(out, seconds, big, small, accent, bg, num)
+
     files, chapters, provenance, t = [], [], [], 0.0
-    files.append(render_card(out_dir / "00_intro.mp4", 4.0, "This week in the archive",
-                             "Real footage from the public-domain archive",
-                             accent, bg))
+    files.append(card(out_dir / "00_intro.mp4", 4.0, "This week in the archive",
+                      "Real footage from the public-domain archive", seed=rows[0]["id"], kind="long-form intro"))
     t += 4.0
     for i, r in enumerate(rows, 1):
         meta = json.loads(r["meta"])
@@ -208,8 +223,8 @@ def build_weekly(cfg, db, llm, ch, force: bool = False) -> int | None:
         total = duration(src)
         s, e = max(0.0, r["start"] - pad), min(total, r["end"] + pad)
         year = src_row["year"]
-        card = render_card(out_dir / f"{i:02d}_card.mp4", 2.5, meta["title"], f"{src_row['title']}"
-                           + (f" ({year})" if year else ""), accent, bg, num=f"{len(rows) - i + 1}")
+        chap = card(out_dir / f"{i:02d}_card.mp4", 2.5, meta["title"], f"{src_row['title']}"
+                    + (f" ({year})" if year else ""), num=f"{len(rows) - i + 1}", seed=r["id"])
         chapters.append(f"{_stamp(t)} {meta['title']}")
         t += 2.5
         mode = cfg.compose.get("audio", "original")
@@ -217,12 +232,14 @@ def build_weekly(cfg, db, llm, ch, force: bool = False) -> int | None:
         part = render_part(src, s, e, out_dir / f"{i:02d}_part.mp4", meta["title"], meta.get("beats", []),
                            f"{src_row['title'][:50]} · {src_row['licence'][:40]}", accent, original,
                            year=year, index=i, total=len(rows))
-        files += [card, part]
+        files += [chap, part]
         t += e - s
         provenance.append(f"{i}. {src_row['title']}" + (f" ({year})" if year else "") +
                           f" - {src_row['licence']} - {src_row['page_url']}")
-    files.append(render_card(out_dir / "99_outro.mp4", 5.0, "That's the archive this week",
-                             "Every clip is public domain. Sources are in the description.", accent, bg))
+    files.append(card(out_dir / "99_outro.mp4", 5.0, "That's the archive this week",
+                      "Every clip is public domain. Sources are in the description.", seed=rows[-1]["id"],
+                      kind="long-form outro"))
+    ai_media = visuals.strongest(*(sc.ai_media for sc in made_scenes))
     chapters.insert(0, "0:00 Intro")
 
     listing = out_dir / "concat.txt"
@@ -262,12 +279,14 @@ def build_weekly(cfg, db, llm, ch, force: bool = False) -> int | None:
                            best["thumb_line1"], best["thumb_line2"], best.get("keyword", ""), s_row["year"],
                            accent, out_dir.parent / f"{out_dir.name}.jpg")
     desc = "\n".join([blurb, "", "Chapters", *chapters, "", "Sources", *provenance, "",
-                      "Footage is original archival film; edited for this channel (cut, reframed, captioned)."])
+                      "Footage is original archival film; edited for this channel (cut, reframed, captioned)."]
+                     + ([visuals.note(ai_media)] if visuals.note(ai_media) and vis.get("describe", True) else []))
     meta = {"title": title[:100], "description": desc[:5000], "tags": list(ch.tags), "parts": [r["id"] for r in rows],
             "thumbnail": str(thumb),
             "duration": round(duration(final), 1), "hook": [best["thumb_line1"], best["thumb_line2"]],
             "copy_source": "llm" if data else "template",
-            "source_title": f"{len(rows)}-part compilation"}
+            "source_title": f"{len(rows)}-part compilation", "ai_media": ai_media,
+            "scenes": [sc.look for sc in made_scenes]}
     status = "review" if cfg.review.require_approval else "approved"
     clip_id = db.add_clip(ch.name, None, 0, meta["duration"], max(r["score"] for r in rows), {}, final, meta,
                           status, kind="long")

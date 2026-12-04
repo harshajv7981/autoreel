@@ -10,6 +10,7 @@ Restart=on-failure
 RestartSec=300
 User=autoreel
 # Put ANTHROPIC_API_KEY=sk-ant-... in this file (chmod 600) so the daemon can reach Claude
+# (and GEMINI_API_KEY=... only if visuals.provider is "illustration")
 EnvironmentFile=/opt/autoreel/secrets/env
 
 [Install]

@@ -7,6 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import log
+from .visuals import declares_synthetic
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
           "https://www.googleapis.com/auth/youtube"]
@@ -73,9 +74,9 @@ def build_body(cfg, meta: dict, publish_at: str | None) -> dict:
     status = {
         "privacyStatus": "private",              # stays private until publishAt
         "selfDeclaredMadeForKids": bool(cfg.youtube.made_for_kids),
-        # Truthful declaration: real archival footage, edited (cut, reframed, captioned).
-        # No AI-generated or AI-altered imagery or voices are added by this pipeline.
-        "containsSyntheticMedia": False,
+        # Truthful declaration. Real footage and stats, plus (optionally) AI-made scenes:
+        # stylized scenes aren't realistic so they need no disclosure; realistic AI imagery is declared.
+        "containsSyntheticMedia": declares_synthetic(meta),
     }
     if publish_at:
         status["publishAt"] = publish_at

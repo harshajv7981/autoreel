@@ -69,6 +69,25 @@ compose:
   grain: true                  # subtle film grain + slight colour variance so renders don't look templated
   hyperframes_version: 0.9.65
 
+visuals:                       # AI-made scenes around the real footage and stats ("mixed" mode)
+  enabled: true
+  # motion: Claude designs each scene, drawn in code as flat shapes + type (uses your Claude key only)
+  # illustration: motion scenes over illustrated backdrops from Gemini (needs GEMINI_API_KEY)
+  provider: motion
+  # stylized: never photoreal, so no AI disclosure is needed (no label on the video)
+  # realistic: photoreal backdrops; uploads declare AI and YouTube shows its AI label
+  #            (YouTube says the label doesn't change reach or monetization). People are never drawn photoreal.
+  realism: stylized
+  gemini_image_model: gemini-3.1-flash-image
+  shorts_share: 0.5            # share of archive Shorts that open with a scene (rest start on the footage)
+  stats_share: 0.4             # share of stat Shorts that open with a scene
+  ranking_intro: true          # opener scene on "Top 5" Shorts
+  ranking_reveal: true         # short scene before #1
+  longform_cards: true         # intro, chapter and outro cards in the weekly video
+  intro_seconds: [1.2, 1.8]
+  reveal_seconds: 0.8
+  describe: true               # one line in the description saying which parts are AI-made
+
 shorts:
   max_seconds: 58              # Shorts over 1 minute are BLOCKED if they get any Content ID claim
 
