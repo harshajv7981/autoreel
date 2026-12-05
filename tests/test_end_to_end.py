@@ -1,6 +1,7 @@
 """Full agent cycle on a local public-domain source with no LLM: make -> review -> approve -> dry-run upload."""
 import json
 import subprocess
+import sys
 
 from autoreel.agent import Agent
 from autoreel.config import load_config
@@ -61,7 +62,7 @@ def test_cli_make_review_approve(project):
     cfg = str(project / "config.yaml")
 
     def cli(*a):
-        p = subprocess.run(["python3", str(run), *a, "-c", cfg, "--dry-run"],
+        p = subprocess.run([sys.executable, str(run), *a, "-c", cfg, "--dry-run"],
                            capture_output=True, text=True, timeout=600)
         assert p.returncode == 0, p.stderr[-2000:]
         return p.stdout + p.stderr
