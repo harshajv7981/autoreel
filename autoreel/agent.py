@@ -127,7 +127,7 @@ class Agent:
             compose(video, m.start, m.end, copy, credit, body, self.cfg, look, music,
                     original_audio=original, label=label, year=item.year)
             if scene:
-                visuals.prepend(scene.path, body, out, self.cfg)
+                visuals.prepend(scene.path, body, out, self.cfg, mute_scene=not original and not music)
                 body.unlink(missing_ok=True)
                 scene.path.unlink(missing_ok=True)
             ai_media = scene.ai_media if scene else visuals.NONE

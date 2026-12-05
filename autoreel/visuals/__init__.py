@@ -125,11 +125,12 @@ class Scenes:
         return Scene(out, seconds, ai, look)
 
 
-def prepend(scene: Path, video: Path, out: Path, cfg) -> Path:
-    """scene + video -> out, re-encoded once with the Shorts settings, metadata stripped."""
+def prepend(scene: Path, video: Path, out: Path, cfg, mute_scene: bool = False) -> Path:
+    """scene + video -> out, re-encoded once with the Shorts settings, metadata stripped.
+    mute_scene silences the scene's sound effect, so a muted clip stays muted."""
     run(["ffmpeg", "-y", "-i", str(scene.resolve()), "-i", str(video.resolve()), "-filter_complex",
          "[0:v]setsar=1,fps=30,format=yuv420p[v0];[1:v]setsar=1,fps=30,format=yuv420p[v1];"
-         "[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];"
+         f"[0:a]{'volume=0,' if mute_scene else ''}aformat=sample_rates=48000:channel_layouts=stereo[a0];"
          "[1:a]aformat=sample_rates=48000:channel_layouts=stereo[a1];"
          "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
          "-map", "[v]", "-map", "[a]", *shorts_enc(cfg), "-map_metadata", "-1", "-map_chapters", "-1",

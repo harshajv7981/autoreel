@@ -4,6 +4,7 @@ import re
 import subprocess
 
 import pytest
+import yaml
 
 from autoreel import copywriter, trends
 from autoreel.agent import Agent
@@ -100,11 +101,15 @@ def test_original_audio_kept_for_sound_era(project):
 def test_silent_era_film_is_muted(tmp_path, film):
     from tests.conftest import write_project
     proj = write_project(tmp_path, film, year=1921)
+    raw = yaml.safe_load((proj / "config.yaml").read_text())
+    raw["visuals"]["shorts_share"] = 1.0                    # always open with a scene: its sound effect must be muted too
+    (proj / "config.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
     cfg = load_config(proj / "config.yaml")
     a = Agent(cfg, DB(cfg.paths.state_db))
     a.fill_channel(cfg.channels[0])
     row = a.db.clips("review")[0]
-    assert json.loads(row["meta"])["audio"] == "none"
+    meta = json.loads(row["meta"])
+    assert meta["audio"] == "none" and meta["scenes"]
     assert mean_volume(row["video"]) < -80
 
 
