@@ -257,4 +257,7 @@ autoreel/review.py         review page + Telegram approvals
 autoreel/publisher.py      scheduling + YouTube upload
 templates/hyperframes/     HTML overlay template (+ vendored GSAP)
 tests/                     59 tests, including full agent cycles and long-form builds
+docs/                      design notes (live-stream commerce agent blueprint)
+affiliate_engine/          separate project: affiliate marketing engine (FastAPI + Postgres + Next.js),
+                           merged in from autonomous-affiliate-engine with its history; see its README
 ```
