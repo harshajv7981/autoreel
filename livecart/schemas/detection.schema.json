@@ -1,0 +1,60 @@
+{
+  "$id": "https://schemas.livecart.invalid/detection.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Detection",
+  "description": "One detected box on one sampled frame.",
+  "type": "object",
+  "properties": {
+    "stream": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "frame_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "class": {
+      "$ref": "defs.schema.json#/$defs/product_class"
+    },
+    "box": {
+      "$ref": "defs.schema.json#/$defs/box"
+    },
+    "score": {
+      "$ref": "defs.schema.json#/$defs/micro"
+    },
+    "sku_id": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/sku_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "detector": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.-]{1,64}$"
+    },
+    "label_id": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Set by the oracle detector: the label the box came from"
+    }
+  },
+  "required": [
+    "stream",
+    "frame_ms",
+    "class",
+    "box",
+    "score",
+    "sku_id",
+    "detector",
+    "label_id"
+  ],
+  "additionalProperties": false
+}

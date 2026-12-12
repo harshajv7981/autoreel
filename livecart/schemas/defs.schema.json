@@ -1,0 +1,140 @@
+{
+  "$id": "https://schemas.livecart.invalid/defs.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared definitions",
+  "description": "Types shared by the livecart schemas. Times are integer milliseconds of media time; scores are integer micro-units (0 to 1,000,000).",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+      "description": "Lower-case identifier: letters, digits, _ . -"
+    },
+    "media_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Media time in milliseconds from the start of the recording"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "micro": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000,
+      "description": "A score or probability in integer micro-units"
+    },
+    "category": {
+      "enum": [
+        "gear",
+        "sports"
+      ]
+    },
+    "product_class": {
+      "enum": [
+        "mechanical_keyboard",
+        "gaming_mouse",
+        "headset",
+        "microphone",
+        "gaming_chair",
+        "monitor",
+        "controller",
+        "webcam",
+        "football_boot",
+        "jersey",
+        "goalkeeper_glove",
+        "ball"
+      ]
+    },
+    "state": {
+      "enum": [
+        "CANDIDATE",
+        "CONFIRMED",
+        "RESOLVED",
+        "OFFERED",
+        "PAGE_LIVE",
+        "POSTED",
+        "ATTRIBUTED",
+        "EXPIRED",
+        "REJECTED",
+        "PARKED"
+      ]
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "box": {
+      "type": "object",
+      "description": "Pixel box in the recording's frame: left, top, width, height",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "w": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "score": {
+      "type": "object",
+      "properties": {
+        "home": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "away": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "home",
+        "away"
+      ],
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "properties": {
+        "start_ms": {
+          "$ref": "#/$defs/media_ms"
+        },
+        "end_ms": {
+          "$ref": "#/$defs/media_ms"
+        }
+      },
+      "required": [
+        "start_ms",
+        "end_ms"
+      ],
+      "additionalProperties": false
+    },
+    "sku_id": {
+      "type": "string",
+      "pattern": "^lbl_sku_[a-z0-9_]{1,64}$",
+      "description": "Label-catalog SKU id"
+    }
+  }
+}

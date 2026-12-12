@@ -1,0 +1,47 @@
+{
+  "$id": "https://schemas.livecart.invalid/run_manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Run manifest",
+  "description": "The first line of events.jsonl: the hashes of every input the run depended on. Wall-clock times, host names, paths and process IDs never go here.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "run_manifest"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "corpus_sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "labels_sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "config_sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "code_version": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}(-dirty-[0-9a-f]{64})?$",
+      "description": "git commit, plus a hash of uncommitted changes if any"
+    },
+    "streams": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "defs.schema.json#/$defs/id"
+      }
+    }
+  },
+  "required": [
+    "type",
+    "schema_version",
+    "corpus_sha256",
+    "labels_sha256",
+    "config_sha256",
+    "code_version",
+    "streams"
+  ],
+  "additionalProperties": false
+}

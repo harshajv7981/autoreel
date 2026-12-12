@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "recording_id": "rec_0007",
+  "category": "gear",
+  "rights_id": "rights_0003",
+  "source": {
+    "kind": "partner_stream",
+    "platform": "twitch",
+    "channel": "example_channel"
+  },
+  "duration_ms": 7200000,
+  "width": 1920,
+  "height": 1080,
+  "fps": {
+    "num": 60,
+    "den": 1
+  },
+  "frame_count": 432000,
+  "has_audio": true,
+  "has_chat": true,
+  "has_feed": false,
+  "match_id": null,
+  "files": {
+    "video/index.m3u8": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "chat.jsonl": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

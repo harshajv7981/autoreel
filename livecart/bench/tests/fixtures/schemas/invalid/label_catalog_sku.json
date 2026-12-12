@@ -1,0 +1,32 @@
+[
+  {
+    "record": {
+      "schema_version": 1,
+      "sku_id": "B07XYZ",
+      "brand": "ExampleBrand",
+      "model": "K70",
+      "colorway": "black",
+      "class": "mechanical_keyboard",
+      "gtin": "0123456789012",
+      "asin": null,
+      "identity_source": "streamer_gear_list",
+      "identity_note": null
+    },
+    "expect": "$.sku_id"
+  },
+  {
+    "record": {
+      "schema_version": 1,
+      "sku_id": "lbl_sku_0193",
+      "brand": "ExampleBrand",
+      "model": "K70",
+      "colorway": "black",
+      "class": "mechanical_keyboard",
+      "gtin": "12ab",
+      "asin": null,
+      "identity_source": "streamer_gear_list",
+      "identity_note": null
+    },
+    "expect": "$.gtin"
+  }
+]

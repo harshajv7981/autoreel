@@ -1,0 +1,66 @@
+{
+  "$id": "https://schemas.livecart.invalid/event_transition.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event transition",
+  "description": "One line of events.jsonl after the header: one state change of one event. from is null when the event is created.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "stream": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "media_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "from": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/state"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to": {
+      "$ref": "defs.schema.json#/$defs/state"
+    },
+    "sku": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/sku_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "kind": {
+      "enum": [
+        "product",
+        "goal"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,40}$"
+    }
+  },
+  "required": [
+    "event_id",
+    "stream",
+    "seq",
+    "media_ms",
+    "from",
+    "to",
+    "sku",
+    "kind"
+  ],
+  "additionalProperties": false
+}

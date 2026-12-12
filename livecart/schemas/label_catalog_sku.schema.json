@@ -1,0 +1,86 @@
+{
+  "$id": "https://schemas.livecart.invalid/label_catalog_sku.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Label-catalog SKU",
+  "description": "One SKU that labelers can attach to a product appearance. P2 maps these to real catalog IDs later.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "sku_id": {
+      "$ref": "defs.schema.json#/$defs/sku_id"
+    },
+    "brand": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "colorway": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "class": {
+      "$ref": "defs.schema.json#/$defs/product_class"
+    },
+    "gtin": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9]{8,14}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "asin": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{10}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "identity_source": {
+      "enum": [
+        "streamer_gear_list",
+        "on_screen_text",
+        "manufacturer_page",
+        "labeler_judgement",
+        "synthetic"
+      ]
+    },
+    "identity_note": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500
+    }
+  },
+  "required": [
+    "schema_version",
+    "sku_id",
+    "brand",
+    "model",
+    "colorway",
+    "class",
+    "gtin",
+    "asin",
+    "identity_source",
+    "identity_note"
+  ],
+  "additionalProperties": false
+}

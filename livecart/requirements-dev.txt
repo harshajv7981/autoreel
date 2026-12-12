@@ -1,0 +1,5 @@
+# livecart P0 bench: test and lint dependencies (milestone 1)
+jsonschema>=4.18,<5
+numpy>=1.26
+pytest>=8
+ruff>=0.6

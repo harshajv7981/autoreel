@@ -1,0 +1,134 @@
+{
+  "$id": "https://schemas.livecart.invalid/recording_manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recording manifest",
+  "description": "manifest.json for one recording in the corpus (or the synthetic stream).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "recording_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "category": {
+      "$ref": "defs.schema.json#/$defs/category"
+    },
+    "rights_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "partner_stream",
+            "licensed_file",
+            "public_domain",
+            "synthetic"
+          ]
+        },
+        "platform": {
+          "enum": [
+            "twitch",
+            "youtube",
+            "file",
+            "synthetic"
+          ]
+        },
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "kind",
+        "platform"
+      ],
+      "additionalProperties": false
+    },
+    "duration_ms": {
+      "$ref": "defs.schema.json#/$defs/duration_ms"
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "fps": {
+      "type": "object",
+      "properties": {
+        "num": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "den": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "num",
+        "den"
+      ],
+      "additionalProperties": false
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "has_audio": {
+      "type": "boolean"
+    },
+    "has_chat": {
+      "type": "boolean"
+    },
+    "has_feed": {
+      "type": "boolean"
+    },
+    "match_id": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "files": {
+      "type": "object",
+      "description": "File name to SHA-256 for every file of the recording",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_./-]{1,200}$"
+      },
+      "additionalProperties": {
+        "$ref": "defs.schema.json#/$defs/sha256"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "recording_id",
+    "category",
+    "rights_id",
+    "source",
+    "duration_ms",
+    "width",
+    "height",
+    "fps",
+    "frame_count",
+    "has_audio",
+    "has_chat",
+    "has_feed",
+    "files"
+  ],
+  "additionalProperties": false
+}

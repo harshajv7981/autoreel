@@ -230,3 +230,14 @@ music/*
 inbox/**/*.mp4
 __pycache__/
 .pytest_cache/
+
+# Livecart: footage, chat logs, consents and licences never go in this public repo.
+# Keep the corpus outside the repo; these lines catch it if it lands inside by mistake.
+livecart/data/
+livecart/corpus/
+livecart/chat/
+livecart/rights/
+livecart/**/seg_*.ts
+livecart/**/*.mp4
+livecart/**/chat.jsonl
+livecart/**/feed.jsonl

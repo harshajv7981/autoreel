@@ -1,0 +1,31 @@
+[
+  {
+    "record": {
+      "event_id": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "stream": "rec_0007",
+      "seq": 41,
+      "media_ms": 734200,
+      "from": "CANDIDATE",
+      "to": "SHIPPED",
+      "sku": "lbl_sku_0193",
+      "kind": "product",
+      "reason": "vote"
+    },
+    "expect": "$.to"
+  },
+  {
+    "record": {
+      "event_id": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "stream": "rec_0007",
+      "seq": 41,
+      "media_ms": 734200,
+      "from": "CANDIDATE",
+      "to": "CONFIRMED",
+      "sku": "lbl_sku_0193",
+      "kind": "product",
+      "reason": "vote",
+      "wall_clock": "2026-12-12T10:00:00Z"
+    },
+    "expect": "Additional properties are not allowed"
+  }
+]
