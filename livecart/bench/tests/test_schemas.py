@@ -23,10 +23,10 @@ def load(kind, name):
     return json.loads((FIXTURES / "schemas" / kind / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def test_all_ten_schemas_are_present():
+def test_all_twelve_schemas_are_present():
     assert NAMES == sorted([
-        "chat_message", "detection", "event_transition", "feed_message", "goal_label",
-        "label_catalog_sku", "product_label", "recording_manifest", "rights_record", "run_manifest",
+        "chat_message", "detection", "event_transition", "fault_schedule", "feed_message", "goal_label",
+        "label_catalog_sku", "product_label", "recording_manifest", "rights_record", "run_manifest", "segment",
     ])
 
 

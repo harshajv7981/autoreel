@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "seed": 42,
+  "faults": [
+    {
+      "stream": "s1",
+      "segment": 4,
+      "kind": "discontinuity"
+    },
+    {
+      "stream": "s1",
+      "segment": 7,
+      "kind": "ad_break",
+      "length": 2
+    },
+    {
+      "stream": "s1",
+      "segment": 11,
+      "kind": "late",
+      "delay_ms": 1500
+    },
+    {
+      "stream": "s1",
+      "segment": 13,
+      "kind": "missing"
+    },
+    {
+      "stream": "s1",
+      "segment": 17,
+      "kind": "stall",
+      "delay_ms": 8000
+    },
+    {
+      "stream": "s1",
+      "segment": 20,
+      "kind": "repeat"
+    }
+  ]
+}

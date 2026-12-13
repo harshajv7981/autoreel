@@ -1,0 +1,45 @@
+{
+  "$id": "https://schemas.livecart.invalid/segment.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Segment",
+  "description": "One line of video/segments.jsonl: one HLS segment of a packaged recording, timed in media time.",
+  "type": "object",
+  "properties": {
+    "index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "file": {
+      "type": "string",
+      "pattern": "^video/seg_[0-9]{6}\\.ts$"
+    },
+    "start_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "keyframe_start": {
+      "type": "boolean",
+      "description": "The segment's first video frame is a keyframe"
+    }
+  },
+  "required": [
+    "index",
+    "file",
+    "start_ms",
+    "duration_ms",
+    "bytes",
+    "sha256",
+    "keyframe_start"
+  ],
+  "additionalProperties": false
+}

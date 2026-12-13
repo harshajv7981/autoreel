@@ -15,6 +15,7 @@ drifts by rounding.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from fractions import Fraction
@@ -103,6 +104,32 @@ class Clock:
             # wall ns needed = ceil((media_ms - now) * 1e6 / speed)
             wall_ns = _ceil_div((media_ms - now) * 1_000_000 * self.speed.denominator, self.speed.numerator)
             self._sleep(wall_ns / 1e9)
+
+    def wall_seconds_until(self, media_ms: int) -> float:
+        """Wall-clock seconds until media time reaches media_ms (0 if reached, or in turbo)."""
+        if self.turbo:
+            return 0.0
+        now = self.now_ms()
+        if now >= media_ms:
+            return 0.0
+        return _ceil_div((media_ms - now) * 1_000_000 * self.speed.denominator, self.speed.numerator) / 1e9
+
+    def wall_ns_to_media_ms(self, wall_ns: int) -> int:
+        """Media time that the wall-clock reading wall_ns (from time_source) corresponds to."""
+        if self.turbo:
+            return self._turbo_ms
+        num = (wall_ns - self._t0_ns) * self.speed.numerator
+        return self._start_ms + num // (1_000_000 * self.speed.denominator)
+
+    async def asleep_until(self, media_ms: int) -> int:
+        """asyncio version of sleep_until. Turbo jumps media time forward, as sleep_until does."""
+        if self.turbo:
+            return self.sleep_until(media_ms)
+        while True:
+            delay = self.wall_seconds_until(media_ms)
+            if delay <= 0:
+                return self.now_ms()
+            await asyncio.sleep(delay)
 
     def sleep(self, media_ms: int) -> int:
         """Sleep for media_ms of media time; return the media time reached."""
