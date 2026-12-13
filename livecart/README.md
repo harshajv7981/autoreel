@@ -7,7 +7,7 @@ This folder starts with **P0, the replay bench**: recorded streams, ground-truth
 a re-streamer that plays recordings back as live HLS, and a harness that proves the same
 input gives a byte-identical event log. Every later phase is measured on it.
 
-## What's here (P0 milestones 1 and 2)
+## What's here (P0 milestones 1 to 3)
 
 ```
 livecart/
@@ -18,14 +18,16 @@ livecart/
       clock.py             media-time clock: 1x, any multiple (10x), turbo
       schemas.py           loads schemas/ and validates records
       ff.py                ffmpeg helpers, copied from autoreel/ff.py
+      ids.py               content-addressed event IDs (blueprint 2.2)
     replay/synth/          synthetic test stream and its exact labels
     replay/package/        packager: a video file into 2 s HLS segments with hashes
     replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
+    harness/refpipe/       reference pipeline: sampler, dedup, oracle, vote, event state machine
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
 
-Still to come, one PR each: the reference pipeline (3), the determinism checker and reports (4), the recorder and rights ledger
-(5), and the label tools (6).
+Still to come, one PR each: the determinism checker and reports (4), the recorder and rights ledger (5), and the
+label tools (6).
 
 ## Rules every file follows
 
@@ -113,7 +115,9 @@ Each argument is `REC_DIR[@OFFSET_MS[:STREAM_ID]]`. For each stream it serves:
 `--speed` takes `1x`, any multiple such as `10x`, or `turbo` (everything available at
 once). `--faults FILE` applies a seeded fault schedule (`faults.make_schedule`): a
 discontinuity, an ad break (`CUE-OUT`/`CUE-IN`), a late segment, a missing segment (404),
-a stall (503 for a while, forcing a reconnect) and a repeated segment.
+a stall (503 for 4 to 8 s, forcing a reconnect) and a repeated segment. Stalls stay shorter than
+the 6-segment window, so a client that waits them out never loses its place and a faulted run
+stays repeatable.
 
 ### 10x over HTTP needs `--scale-extinf`
 
@@ -135,6 +139,60 @@ The probe measures this against the gate (at least 9.9x, nothing missing, never 
 ```
 python -m livecart.bench.replay.serve.probe /tmp/rec --speed 10x --client streamlink --scale-extinf
 ```
+
+## Reference pipeline
+
+The pipeline every later phase is compared against. It reads one or more recordings,
+either from disk or live from the re-streamer, and writes an event log:
+
+```
+python -m livecart.bench.harness.refpipe /tmp/rec --labels /tmp/syn/labels --out /tmp/run
+python -m livecart.bench.harness.refpipe /tmp/rec=http://127.0.0.1:8080/live/index.m3u8 --labels ... --out ...
+```
+
+`--config FILE` overrides the defaults in `refpipe/config.py`, `--faults FILE` replays a
+fault schedule on disk exactly as the re-streamer would serve it, and `--code-version`
+pins the version written to the header (otherwise git HEAD, with `-dirty-` and a hash of
+uncommitted changes under `livecart/`).
+
+What it does, in order:
+
+1. **Segments**: its own HLS client follows the live playlist (or reads the disk), skips
+   ad breaks and repeated segments, retries a stall, and counts a segment as missing after
+   three 404s. A discontinuity starts a new track epoch.
+2. **Frames**: each segment is decoded by ffmpeg to 64x64 grey with bit-exact flags, timed
+   from the segment's start plus the frame's own timestamp.
+3. **Sampling**: 4 fps for gear, 8 fps for sports, by presentation time. A sampled frame
+   is kept after a cut, or when its dHash is more than 6 bits from the last kept frame.
+   The cut detector is a plain luma difference standing in for TransNetV2 until P1.
+4. **Oracle detector**: the labelled boxes, interpolated between keyframes, with seeded
+   drop, jitter and same-class SKU swap knobs.
+5. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops,
+   across 2 shots or 300 ms. Then the SKU gate, which always passes with the oracle.
+6. **Goals**: the feed's goal message and the score bug changing both fire; the
+   content-addressed event ID makes them one event.
+7. **Events**: an SQLite state machine where every move is a conditional
+   `UPDATE … WHERE state = expected RETURNING`, so repeats are no-ops. P0 stops at
+   RESOLVED, EXPIRED (3 s after creation without a vote) or REJECTED. `oracle.storm`
+   repeats every create and move N times to prove that.
+
+It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
+`frames.jsonl` (every kept frame and its dHash) and `summary.json` (counts per stream).
+Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
+at turbo or 10x, and with the same fault schedule either way.
+
+### Dedup and the vote pull against each other
+
+With the blueprint's numbers, dedup drops about 87% of sampled frames on the synthetic
+streams. A product that sits still then rarely gets 3 crops inside the 3 s candidate
+window, so it expires. On a 60 s sports run with 48 px boxes allowed, 4 events resolve
+and 2 expire; keeping every sampled frame (`dhash_max_hamming: -1`) resolves all 6. On a
+600 s gear run it's 3 resolved and 1 expired against 4 and 0. P1 has to pick: vote on
+sampled frames rather than kept ones, lengthen the window, or let a still product count
+as present without a new crop.
+
+The tests use `min_box_short_side_px: 48` because the synthetic boxes can be as small as 60 px;
+the default 96 is set for a real detector.
 
 ## Running the tests
 

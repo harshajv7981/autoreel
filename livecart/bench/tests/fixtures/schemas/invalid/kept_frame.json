@@ -1,0 +1,24 @@
+[
+  {
+    "record": {
+      "stream": "synth_sports_s11",
+      "media_ms": 6160,
+      "dhash": "0F1E2D3C4B5A6978",
+      "cut": true,
+      "shot": 1,
+      "epoch": 0
+    },
+    "expect": "$.dhash"
+  },
+  {
+    "record": {
+      "stream": "synth_sports_s11",
+      "media_ms": 6160,
+      "dhash": "0f1e2d3c4b5a6978",
+      "cut": true,
+      "shot": -1,
+      "epoch": 0
+    },
+    "expect": "$.shot"
+  }
+]

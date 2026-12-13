@@ -10,7 +10,10 @@ Kinds:
 - late: the segment, and everything after it, appears `delay_ms` of media time late
 - missing: the segment is listed but answers 404
 - stall: from the moment the segment is due, the server answers 503 for `delay_ms`,
-  long enough to force a client to reconnect
+  long enough to force a client to reconnect. Seeded stalls last 4 to 8 s, shorter
+  than the default 6-segment (12 s) live window, so a client that reconnects promptly
+  loses nothing and the run stays repeatable; a longer stall drops segments out of
+  the window, and how many depends on when the client gets back
 - repeat: the segment is listed twice in a row, under two media sequence numbers
 """
 from __future__ import annotations
@@ -51,7 +54,7 @@ def make_schedule(seed: int, streams: dict[str, int], per_stream: int = 6) -> di
             elif kind == "late":
                 fault["delay_ms"] = rng.randint(1, 4) * 500
             elif kind == "stall":
-                fault["delay_ms"] = rng.randint(6, 12) * 1000
+                fault["delay_ms"] = rng.randint(4, 8) * 1000
             faults.append(fault)
     faults.sort(key=lambda f: (f["stream"], f["segment"], f["kind"]))
     schedule = {"schema_version": 1, "seed": seed, "faults": faults}
