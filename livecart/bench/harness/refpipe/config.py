@@ -1,0 +1,53 @@
+"""Pipeline settings. Defaults are the blueprint's values (sections noted)."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+from ...common import canonical
+
+DEFAULT_CONFIG: dict = {
+    "schema_version": 1,
+    "sample_fps": {"gear": 4, "sports": 8},  # 3.3
+    "dhash_max_hamming": 6,  # 3.3: keep a frame when the distance is over this
+    "cut_min_delta": 3,  # luma levels a pixel must change by to count toward a cut
+    "cut_min_fraction_ppm": 500_000,  # share of the 64x64 pixels that must change
+    "min_box_short_side_px": 96,  # 3.4 qualification
+    "vote": {"window": 5, "min_hits": 3, "min_shots": 2, "min_span_ms": 300},  # 3.6
+    "candidate_ttl_ms": 3000,  # 2.2
+    "event_bucket_ms": 600_000,  # 2.2
+    "oracle": {"seed": 0, "drop_ppm": 0, "jitter_px": 0, "swap_ppm": 0, "storm": 1},
+}
+
+
+def _merge(base: dict, override: dict, path: str = "") -> dict:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if key not in base:
+            raise ValueError(f"unknown config key {path}{key}")
+        if isinstance(base[key], dict):
+            if not isinstance(value, dict):
+                raise ValueError(f"config key {path}{key} must be an object")
+            out[key] = _merge(base[key], value, f"{path}{key}.")
+        else:
+            if type(value) is not type(base[key]):
+                raise ValueError(f"config key {path}{key} must be {type(base[key]).__name__}")
+            out[key] = value
+    return out
+
+
+def make_config(override: dict | None = None) -> dict:
+    cfg = _merge(DEFAULT_CONFIG, override or {})
+    if cfg["oracle"]["storm"] < 1:
+        raise ValueError("oracle.storm must be at least 1")
+    canonical.dumps(cfg)  # integers only
+    return cfg
+
+
+def load_config(path: Path | None) -> dict:
+    return make_config(json.loads(Path(path).read_text(encoding="utf-8")) if path else None)
+
+
+def config_sha256(cfg: dict) -> str:
+    return canonical.sha256_bytes(canonical.dumps(cfg))

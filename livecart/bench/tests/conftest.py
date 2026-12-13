@@ -31,16 +31,31 @@ def synth_pair(request, tmp_path_factory):
     return request.param, a, b
 
 
-@pytest.fixture(scope="session")
-def sports_recording(tmp_path_factory):
-    """A packaged 40 s synthetic sports recording (with chat and feed), for the re-streamer."""
+def _packaged(tmp_path_factory, profile: str, seed: int) -> Path:
     if shutil.which("ffmpeg") is None:
-        pytest.skip("ffmpeg is needed for the re-streamer tests")
+        pytest.skip("ffmpeg is needed for the packaged-recording tests")
     from livecart.bench.replay.package.packager import package
 
-    base = tmp_path_factory.mktemp("sports_recording")
-    src = generate(base / "src", "sports", seed=11, duration_s=SYNTH_SECONDS)
+    base = tmp_path_factory.mktemp(f"{profile}_recording")
+    src = generate(base / "src", profile, seed=seed, duration_s=SYNTH_SECONDS)
     meta = json.loads(src["manifest.json"].read_bytes())
-    package(src["video.mp4"], base / "pkg", meta["recording_id"], "sports", "synthetic", "synthetic", "synthetic",
-            chat=src["chat.jsonl"], feed=src["feed.jsonl"], match_id=meta["match_id"])
+    package(src["video.mp4"], base / "pkg", meta["recording_id"], profile, "synthetic", "synthetic", "synthetic",
+            chat=src["chat.jsonl"], feed=src.get("feed.jsonl"), match_id=meta["match_id"])
     return base / "pkg"
+
+
+def labels_of(pkg: Path) -> Path:
+    """The labels folder generated next to a packaged synthetic recording."""
+    return pkg.parent / "src" / "labels"
+
+
+@pytest.fixture(scope="session")
+def sports_recording(tmp_path_factory):
+    """A packaged 40 s synthetic sports recording (with chat and feed); labels_of() finds its labels."""
+    return _packaged(tmp_path_factory, "sports", 11)
+
+
+@pytest.fixture(scope="session")
+def gear_recording(tmp_path_factory):
+    """A packaged 40 s synthetic gear recording (chat, no feed); labels_of() finds its labels."""
+    return _packaged(tmp_path_factory, "gear", 12)

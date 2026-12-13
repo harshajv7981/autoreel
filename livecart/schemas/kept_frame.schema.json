@@ -1,0 +1,17 @@
+{
+  "$id": "https://schemas.livecart.invalid/kept_frame.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kept frame",
+  "description": "One line of frames.jsonl: a frame the reference pipeline kept after sampling and dedup, with its dHash64. Hashed apart from the event log, so a mismatch shows whether decoding and sampling or the logic diverged.",
+  "type": "object",
+  "properties": {
+    "stream": {"$ref": "defs.schema.json#/$defs/id"},
+    "media_ms": {"$ref": "defs.schema.json#/$defs/media_ms"},
+    "dhash": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "dHash64 of the frame's 64x64 luma, as 16 hex digits"},
+    "cut": {"type": "boolean", "description": "The cut detector fired on this frame"},
+    "shot": {"type": "integer", "minimum": 0, "description": "Cuts seen so far in this stream"},
+    "epoch": {"type": "integer", "minimum": 0, "description": "Track epoch: discontinuities seen so far"}
+  },
+  "required": ["stream", "media_ms", "dhash", "cut", "shot", "epoch"],
+  "additionalProperties": false
+}
