@@ -13,12 +13,21 @@ Outputs (in out_dir):
 - frames.jsonl: one line per kept frame with its dHash, hashed separately, so a
   mismatch shows whether decoding and sampling or the logic diverged
 - summary.json: counts per stream (segments, frames, events by final state)
+- trace.jsonl: wall-clock spans per stage and the client's per-segment arrival, lag,
+  404s and 503s; never hashed, read by the report
+
+Over HTTP a fetch thread pulls segments into a queue while the main thread decodes,
+so a slow decode shows up as queue depth rather than as a client falling behind the
+live edge. Segments are still processed strictly in playlist order.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import queue
 import subprocess
+import threading
+import time
 from collections import Counter, deque
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...common import canonical, ids, schemas
+from ..trace import NullTracer, Tracer
 from .config import config_sha256
 from .events import EventStore
 from .frames import Sampler, decode_segment
@@ -56,6 +66,35 @@ class StreamResult:
     transitions: list[dict]
     frames: list[dict]
     summary: dict
+    client: list[dict] = field(default_factory=list)  # per-entry arrival, lag, 404s, 503s (wall clock)
+    max_queue: int = 0
+
+
+_DONE = object()
+
+
+def _prefetch(source: Iterable[Segment], depth: list[int]) -> Iterable[Segment]:
+    """Pull segments on a background thread, so fetching never waits for decoding.
+    depth[0] keeps the deepest the queue got."""
+    q: queue.Queue = queue.Queue()
+
+    def pull() -> None:
+        try:
+            for seg in source:
+                q.put(seg)
+        except BaseException as exc:  # handed to the consumer
+            q.put(exc)
+        q.put(_DONE)
+
+    threading.Thread(target=pull, daemon=True).start()
+    while True:
+        depth[0] = max(depth[0], q.qsize())
+        item = q.get()
+        if item is _DONE:
+            return
+        if isinstance(item, BaseException):
+            raise item
+        yield item
 
 
 def _read_labels(labels_dir: Path, recording_id: str) -> tuple[list[dict], list[dict]]:
@@ -70,16 +109,19 @@ def _read_labels(labels_dir: Path, recording_id: str) -> tuple[list[dict], list[
     return load("products.jsonl", "product_label"), load("goals.jsonl", "goal_label")
 
 
-def run_stream(inp: StreamInput, cfg: dict) -> StreamResult:
+def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> StreamResult:
+    tracer = tracer or NullTracer()
     rec_dir = Path(inp.rec_dir)
     manifest = json.loads((rec_dir / "manifest.json").read_bytes())
     stream = manifest["recording_id"]
     products, goals = _read_labels(inp.labels_dir, stream)
     feed = canonical.read_jsonl(rec_dir / "feed.jsonl") if (rec_dir / "feed.jsonl").exists() else []
+    client: list[dict] = []
+    depth = [0]
     if inp.url:
-        segments: Iterable[Segment] = http_segments(inp.url, rec_dir)
+        segments: Iterable[Segment] = _prefetch(http_segments(inp.url, rec_dir, stats=client), depth)
     else:
-        segments = disk_segments(rec_dir, inp.schedule, inp.schedule_stream or stream)
+        segments = disk_segments(rec_dir, inp.schedule, inp.schedule_stream or stream, stats=client)
 
     vote = cfg["vote"]
     storm = cfg["oracle"]["storm"]
@@ -154,7 +196,13 @@ def run_stream(inp: StreamInput, cfg: dict) -> StreamResult:
                 store.move(eid, "CANDIDATE", "CONFIRMED", s.media_ms, "vote_passed")
                 store.move(eid, "CONFIRMED", "RESOLVED", s.media_ms, "oracle_gate")
 
-    for seg in segments:
+    it = iter(segments)
+    while True:
+        waited = time.monotonic_ns()
+        seg = next(it, None)
+        if seg is None:
+            break
+        tracer.add(stream, "wait", seg.index, waited, time.monotonic_ns())
         counts[f"segments_{seg.status}"] += 1
         if seg.discontinuity:
             epoch += 1
@@ -165,22 +213,25 @@ def run_stream(inp: StreamInput, cfg: dict) -> StreamResult:
         if seg.data is None:
             sampler.reset_after_gap()
             continue
-        for rel_ms, luma in decode_segment(seg.data):
-            if rel_ms >= seg.duration_ms:
-                continue  # belongs to the next segment's time span
-            counts["decoded_frames"] += 1
-            s = sampler.feed(seg.start_ms + rel_ms, luma)
-            if s is None:
-                continue
-            counts["sampled_frames"] += 1
-            counts["kept_frames"] += s.keep
-            on_frame(s)
+        with tracer.span(stream, "decode", seg.index):
+            decoded = decode_segment(seg.data)
+        with tracer.span(stream, "process", seg.index):
+            for rel_ms, luma in decoded:
+                if rel_ms >= seg.duration_ms:
+                    continue  # belongs to the next segment's time span
+                counts["decoded_frames"] += 1
+                s = sampler.feed(seg.start_ms + rel_ms, luma)
+                if s is None:
+                    continue
+                counts["sampled_frames"] += 1
+                counts["kept_frames"] += s.keep
+                on_frame(s)
     advance(None)
 
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
-    return StreamResult(stream, store.log, frames, summary)
+    return StreamResult(stream, store.log, frames, summary, client, depth[0])
 
 
 def code_version(root: Path = REPO_ROOT) -> str:
@@ -221,19 +272,36 @@ def run_manifest(inputs: list[StreamInput], cfg: dict, version: str) -> dict:
     }
 
 
-def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None = None) -> dict:
-    """Run every stream (in parallel threads when pulling over HTTP) and write the outputs.
-    Returns {"events_sha256", "frames_sha256", "summary"}."""
+def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None = None,
+        workers: int | None = None, inject_wallclock: bool = False, ready_file: Path | None = None) -> dict:
+    """Run every stream and write the outputs. Returns {"events_sha256", "frames_sha256",
+    "summary"}.
+
+    workers: streams run at once, in threads (default: all of them over HTTP, one at a
+    time from disk). The log doesn't depend on it; the checker varies it on purpose.
+    inject_wallclock: test hook for the checker's drift gate. It adds a wall-clock
+    field to every transition, which is exactly the mistake the checker must catch.
+    ready_file: touched once everything is loaded, just before the streams start, so a
+    checker can start the re-streamer only when this process is ready to pull.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     head = run_manifest(inputs, cfg, version or code_version())
     if len(set(head["streams"])) != len(inputs):
         raise ValueError("each recording may appear once per run")
-    if any(i.url for i in inputs) and len(inputs) > 1:
-        with ThreadPoolExecutor(max_workers=len(inputs)) as pool:
-            results = list(pool.map(lambda i: run_stream(i, cfg), inputs))
+    if workers is None:
+        workers = len(inputs) if any(i.url for i in inputs) else 1
+    if any(i.url for i in inputs) and workers < len(inputs):
+        raise ValueError("live streams must all be pulled at once; use workers >= the number of streams")
+    tracer = Tracer()
+    if ready_file:
+        Path(ready_file).touch()
+    if workers > 1 and len(inputs) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda i: run_stream(i, cfg, tracer), inputs))
     else:
-        results = [run_stream(i, cfg) for i in inputs]
+        results = [run_stream(i, cfg, tracer) for i in inputs]
+    wall_us = tracer.rel_us(time.monotonic_ns())
     transitions = sorted((t for r in results for t in r.transitions),
                          key=lambda t: (t["media_ms"], t["stream"], t["seq"]))
     for i, t in enumerate(transitions):
@@ -242,9 +310,21 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
     frames = sorted((f for r in results for f in r.frames), key=lambda f: (f["media_ms"], f["stream"]))
     for i, f in enumerate(frames[:1] + frames[-1:]):
         schemas.validate("kept_frame", f, where=f"kept frame {i}")
+    if inject_wallclock:
+        transitions = [{**t, "debug_wall_ns": time.time_ns()} for t in transitions]
     canonical.write_jsonl(out_dir / "events.jsonl", [head, *transitions])
     canonical.write_jsonl(out_dir / "frames.jsonl", frames)
     summary = {r.stream: r.summary for r in sorted(results, key=lambda r: r.stream)}
     canonical.write_json(out_dir / "summary.json", summary)
+    trace = [{"type": "run", "wall_us": wall_us, "workers": workers,
+              "modes": {r.stream: ("http" if i.url else "disk") for r, i in zip(results, inputs, strict=True)},
+              "max_queue": {r.stream: r.max_queue for r in results}}]
+    for r in sorted(results, key=lambda r: r.stream):
+        trace += [{"type": "segment", "stream": r.stream, **{**c, "arrival_us": tracer.rel_us(c["arrival_ns"])}}
+                  for c in r.client]
+    for line in trace:
+        line.pop("arrival_ns", None)
+    canonical.write_jsonl(out_dir / "trace.jsonl", trace + sorted(tracer.spans, key=lambda x: (x["start_us"],
+                                                                                                x["stream"])))
     return {"events_sha256": canonical.sha256_file(out_dir / "events.jsonl"),
             "frames_sha256": canonical.sha256_file(out_dir / "frames.jsonl"), "summary": summary}

@@ -7,7 +7,7 @@ This folder starts with **P0, the replay bench**: recorded streams, ground-truth
 a re-streamer that plays recordings back as live HLS, and a harness that proves the same
 input gives a byte-identical event log. Every later phase is measured on it.
 
-## What's here (P0 milestones 1 to 3)
+## What's here (P0 milestones 1 to 4)
 
 ```
 livecart/
@@ -23,11 +23,14 @@ livecart/
     replay/package/        packager: a video file into 2 s HLS segments with hashes
     replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
     harness/refpipe/       reference pipeline: sampler, dedup, oracle, vote, event state machine
+    harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
+    harness/report.py      report.json and report.md for one run
+    harness/check.py       determinism checker: N runs, first differing line and frame
+    harness/gate.py        the P0 gate, end to end, on given or synthetic recordings
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
 
-Still to come, one PR each: the determinism checker and reports (4), the recorder and rights ledger (5), and the
-label tools (6).
+Still to come, one PR each: the recorder and rights ledger (5), and the label tools (6).
 
 ## Rules every file follows
 
@@ -177,7 +180,8 @@ What it does, in order:
    repeats every create and move N times to prove that.
 
 It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
-`frames.jsonl` (every kept frame and its dHash) and `summary.json` (counts per stream).
+`frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream) and
+`trace.jsonl` (wall-clock timings, below).
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
 at turbo or 10x, and with the same fault schedule either way.
 
@@ -194,6 +198,72 @@ as present without a new crop.
 The tests use `min_box_short_side_px: 48` because the synthetic boxes can be as small as 60 px;
 the default 96 is set for a real detector.
 
+## Trace, reports, checker and gate
+
+### Trace
+
+Every run also writes `trace.jsonl`, the one output that holds wall-clock time and is never
+hashed: a run line (wall time, workers, modes, deepest prefetch queue), one line per segment
+the client handled (status, arrival time, how many segments behind the playlist's newest
+it was, 404 and 503 retries), and `wait`, `decode` and `process` spans per segment. Over
+HTTP a prefetch thread fetches segments while the previous one decodes, and the client
+reloads the playlist every 10 ms, so decoding never makes it fall behind. `--workers N`
+runs streams in parallel threads; the event log is the same for any N.
+
+### Reports
+
+```
+python -m livecart.bench.harness.report /tmp/run --recordings /tmp/rec --labels /tmp/syn/labels --mode 10x
+```
+
+`report.json` and `report.md` hold the input hashes, the determinism result when the
+checker made the run, the replay speed achieved and the worst lag per stream, late
+segments (arriving 250 ms or more of media time behind the pace) and stalls, each
+injected fault and whether the client saw it, product recall and precision per class,
+goal recall and false goals, stage latency (p50, p95, max) and corpus coverage.
+
+Scoring: a ground-truth unit is one SKU in one recording in one 10-minute bucket (the same unit an event ID uses). A RESOLVED
+event is a true positive when an appearance of its SKU covers its creation time, and a unit
+is recalled when a true positive hits it. Appearances without a SKU are counted but not
+scored. Late segments and stalls only exist in timed modes, so on disk and at turbo
+those faults are reported as not observable rather than missed.
+
+### Checker
+
+```
+python -m livecart.bench.harness.check /tmp/rec --labels /tmp/syn/labels --out /tmp/chk --runs 10x,turbo,disk
+```
+
+Runs the pipeline once per entry in `--runs` (each a fresh process with its own
+`PYTHONHASHSEED`, and disk runs alternating 1 and 8 workers), starting a re-streamer for
+the HTTP runs. It compares `events.jsonl` and `frames.jsonl` byte for byte against the
+first run and, on a difference, prints the first differing line of each. It writes a
+report per run plus `check.json` and `check.md`, and exits 1 on any difference.
+`--faults FILE` replays a fault schedule; `--drift RUN` adds a wall-clock field to that
+run's events, to prove the checker catches one.
+
+### Gate
+
+```
+python -m livecart.bench.harness.gate --synthetic --out /tmp/gate
+```
+
+Runs every P0 gate check that doesn't need the real corpus and writes `gate.json` and
+`gate.md`. `--synthetic` first generates a 40 s sports and a 40 s gear recording; pass
+recording folders and `--labels` instead to gate real ones. CI runs it on every PR.
+
+| Check | Passes when |
+| --- | --- |
+| Byte-identical | 10x, 10x and disk runs, different hash seeds and worker counts, give identical logs |
+| Speed invariance | 1x and 10x give identical logs; the 10x run reaches 9.9x with nothing missing and lag of at most 3 |
+| Faults | two faulted 10x runs are identical, differ from the clean run, and see every injected fault |
+| Decoding | each recording's decoded frame MD5s match the list written at packaging |
+| Drift | the checker catches an injected wall-clock field at the first event line |
+| Multi-stream | 16 copies at 1x all arrive complete, on time and never more than 3 segments behind |
+| Corpus and labels | not checked yet: needs the label tools (milestone 6) |
+
+On a 4-core machine the synthetic gate takes about 2 minutes.
+
 ## Running the tests
 
 Needs Python 3.12+, ffmpeg and ffprobe. The Streamlink test is skipped when `streamlink` is not installed.
@@ -202,4 +272,5 @@ Needs Python 3.12+, ffmpeg and ffprobe. The Streamlink test is skipped when `str
 python -m pip install -r livecart/requirements-dev.txt
 ruff check livecart
 python -m pytest livecart/bench/tests -q
+python -m livecart.bench.harness.gate --synthetic --out /tmp/gate
 ```
