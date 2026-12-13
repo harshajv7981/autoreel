@@ -1,0 +1,38 @@
+[
+  {
+    "record": {
+      "stream": "rec_0007",
+      "frame_ms": 734250,
+      "class": "mechanical_keyboard",
+      "box": {
+        "x": 102,
+        "y": 598,
+        "w": 796,
+        "h": 304
+      },
+      "score": 0.97,
+      "sku_id": "lbl_sku_0193",
+      "detector": "oracle",
+      "label_id": "rec_0007_p001"
+    },
+    "expect": "$.score"
+  },
+  {
+    "record": {
+      "stream": "rec_0007",
+      "frame_ms": 734250,
+      "class": "mechanical_keyboard",
+      "box": {
+        "x": 102,
+        "y": 598,
+        "w": 796,
+        "h": 304
+      },
+      "score": 1000001,
+      "sku_id": "lbl_sku_0193",
+      "detector": "oracle",
+      "label_id": "rec_0007_p001"
+    },
+    "expect": "$.score"
+  }
+]

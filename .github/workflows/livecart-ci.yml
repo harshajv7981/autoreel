@@ -1,0 +1,38 @@
+name: Livecart CI
+
+on:
+  push:
+    branches: [main]
+    paths: ['livecart/**', '.github/workflows/livecart-ci.yml']
+  pull_request:
+    paths: ['livecart/**', '.github/workflows/livecart-ci.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Bench tests and lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: livecart/requirements-dev.txt
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Python dependencies
+        run: python -m pip install -r livecart/requirements-dev.txt
+
+      - name: Lint
+        run: ruff check livecart
+
+      - name: Run tests
+        run: python -m pytest livecart/bench/tests -q

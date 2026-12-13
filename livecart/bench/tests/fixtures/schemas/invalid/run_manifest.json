@@ -1,0 +1,33 @@
+[
+  {
+    "record": {
+      "type": "run_manifest",
+      "schema_version": 1,
+      "corpus_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "labels_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "config_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "code_version": "907b3d4000000000000000000000000000000000",
+      "streams": [
+        "rec_0007",
+        "rec_0042"
+      ],
+      "host": "build-box-3"
+    },
+    "expect": "Additional properties are not allowed"
+  },
+  {
+    "record": {
+      "type": "run_manifest",
+      "schema_version": 1,
+      "corpus_sha256": "abc",
+      "labels_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "config_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "code_version": "907b3d4000000000000000000000000000000000",
+      "streams": [
+        "rec_0007",
+        "rec_0042"
+      ]
+    },
+    "expect": "$.corpus_sha256"
+  }
+]

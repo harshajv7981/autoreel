@@ -1,0 +1,11 @@
+{
+  "event_id": "9f2c000000000000000000000000000000000000000000000000000000000000",
+  "stream": "rec_0007",
+  "seq": 41,
+  "media_ms": 734200,
+  "from": "CANDIDATE",
+  "to": "CONFIRMED",
+  "sku": "lbl_sku_0193",
+  "kind": "product",
+  "reason": "vote"
+}

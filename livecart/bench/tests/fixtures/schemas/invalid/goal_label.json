@@ -1,0 +1,64 @@
+[
+  {
+    "record": {
+      "schema_version": 1,
+      "label_id": "rec_0042_g001",
+      "recording_id": "rec_0042",
+      "match_id": "match_0042",
+      "kind": "own_goal",
+      "scoring_team": "away",
+      "scorer": "A. Player",
+      "match_minute": 38,
+      "ball_cross_ms": 2400000,
+      "score_bug_change_ms": 2404200,
+      "score_before": {
+        "home": 0,
+        "away": 0
+      },
+      "score_after": {
+        "home": 0,
+        "away": 1
+      },
+      "replay_spans": [
+        {
+          "start_ms": 2410000,
+          "end_ms": 2422000
+        }
+      ],
+      "stood": true,
+      "annotator": "labeler_b"
+    },
+    "expect": "$.kind"
+  },
+  {
+    "record": {
+      "schema_version": 1,
+      "label_id": "rec_0042_g001",
+      "recording_id": "rec_0042",
+      "match_id": "match_0042",
+      "kind": "goal",
+      "scoring_team": "away",
+      "scorer": "A. Player",
+      "match_minute": 38,
+      "ball_cross_ms": 2400000,
+      "score_bug_change_ms": 2404200,
+      "score_before": {
+        "home": 0,
+        "away": 0
+      },
+      "score_after": {
+        "home": -1,
+        "away": 1
+      },
+      "replay_spans": [
+        {
+          "start_ms": 2410000,
+          "end_ms": 2422000
+        }
+      ],
+      "stood": true,
+      "annotator": "labeler_b"
+    },
+    "expect": "$.score_after.home"
+  }
+]

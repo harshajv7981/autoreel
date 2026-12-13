@@ -1,0 +1,26 @@
+[
+  {
+    "record": {
+      "recording_id": "rec_0007",
+      "msg_id": "tw-1a2b3c",
+      "media_ms": 734100,
+      "received_media_ms": 734450,
+      "user_key": "Real Name",
+      "text": "what keyboard is that? é🔥",
+      "source": "twitch_eventsub"
+    },
+    "expect": "$.user_key"
+  },
+  {
+    "record": {
+      "recording_id": "rec_0007",
+      "msg_id": "tw-1a2b3c",
+      "media_ms": -5,
+      "received_media_ms": 734450,
+      "user_key": "u_5e1f",
+      "text": "what keyboard is that? é🔥",
+      "source": "twitch_eventsub"
+    },
+    "expect": "$.media_ms"
+  }
+]

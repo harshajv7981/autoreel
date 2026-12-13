@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "label_id": "rec_0007_p001",
+  "recording_id": "rec_0007",
+  "class": "mechanical_keyboard",
+  "sku_id": "lbl_sku_0193",
+  "brand": "ExampleBrand",
+  "model": "K70",
+  "start_ms": 734000,
+  "end_ms": 741000,
+  "shot_type": "close",
+  "keyframes": [
+    {
+      "media_ms": 734000,
+      "box": {
+        "x": 100,
+        "y": 600,
+        "w": 800,
+        "h": 300
+      },
+      "occluded": false,
+      "truncated": false,
+      "blurred": false
+    },
+    {
+      "media_ms": 735000,
+      "box": {
+        "x": 110,
+        "y": 600,
+        "w": 800,
+        "h": 300
+      },
+      "occluded": true,
+      "truncated": false,
+      "blurred": false
+    }
+  ],
+  "annotator": "labeler_a",
+  "double_labeled": true
+}

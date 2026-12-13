@@ -1,0 +1,5 @@
+{"a":[true,false,null],"b":1,"c":{"y":-42,"z":"é🔥"}}
+{"media_ms":734200,"score":1000000,"text":"line\nbreak \"quoted\" \\ tab\t ctrl\u0001"}
+[]
+{}
+{"big":9223372036854775807,"small":-9223372036854775808}

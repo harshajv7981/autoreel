@@ -1,0 +1,47 @@
+{
+  "$id": "https://schemas.livecart.invalid/chat_message.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Chat message",
+  "description": "One line of chat.jsonl. Times are aligned to the recording's media time; users are stored as a pseudonymous key, never a name.",
+  "type": "object",
+  "properties": {
+    "recording_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "media_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "received_media_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "user_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "source": {
+      "enum": [
+        "twitch_eventsub",
+        "youtube_chat",
+        "synthetic"
+      ]
+    }
+  },
+  "required": [
+    "recording_id",
+    "msg_id",
+    "media_ms",
+    "received_media_ms",
+    "user_key",
+    "text",
+    "source"
+  ],
+  "additionalProperties": false
+}

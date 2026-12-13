@@ -1,0 +1,97 @@
+{
+  "$id": "https://schemas.livecart.invalid/goal_label.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Goal label",
+  "description": "One goal, disallowed goal or near-miss in a match recording.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "label_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "recording_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "match_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "goal",
+        "disallowed",
+        "near_miss"
+      ]
+    },
+    "scoring_team": {
+      "enum": [
+        "home",
+        "away",
+        null
+      ]
+    },
+    "scorer": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "match_minute": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200
+    },
+    "ball_cross_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "score_bug_change_ms": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/media_ms"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "score_before": {
+      "$ref": "defs.schema.json#/$defs/score"
+    },
+    "score_after": {
+      "$ref": "defs.schema.json#/$defs/score"
+    },
+    "replay_spans": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/span"
+      }
+    },
+    "stood": {
+      "type": "boolean"
+    },
+    "annotator": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    }
+  },
+  "required": [
+    "schema_version",
+    "label_id",
+    "recording_id",
+    "match_id",
+    "kind",
+    "scoring_team",
+    "scorer",
+    "match_minute",
+    "ball_cross_ms",
+    "score_bug_change_ms",
+    "score_before",
+    "score_after",
+    "replay_spans",
+    "stood",
+    "annotator"
+  ],
+  "additionalProperties": false
+}

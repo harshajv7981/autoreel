@@ -1,0 +1,113 @@
+{
+  "$id": "https://schemas.livecart.invalid/product_label.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Product label",
+  "description": "One product appearance: one continuous on-screen span of one physical item in one recording. Keyframe boxes at least once a second while it moves; boxes between keyframes are linear interpolations.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "label_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "recording_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "class": {
+      "$ref": "defs.schema.json#/$defs/product_class"
+    },
+    "sku_id": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/sku_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "brand": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "start_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "end_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "shot_type": {
+      "enum": [
+        "close",
+        "medium",
+        "wide"
+      ]
+    },
+    "keyframes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "media_ms": {
+            "$ref": "defs.schema.json#/$defs/media_ms"
+          },
+          "box": {
+            "$ref": "defs.schema.json#/$defs/box"
+          },
+          "occluded": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "blurred": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "media_ms",
+          "box",
+          "occluded",
+          "truncated",
+          "blurred"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "annotator": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    },
+    "double_labeled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "label_id",
+    "recording_id",
+    "class",
+    "sku_id",
+    "brand",
+    "model",
+    "start_ms",
+    "end_ms",
+    "shot_type",
+    "keyframes",
+    "annotator",
+    "double_labeled"
+  ],
+  "additionalProperties": false
+}

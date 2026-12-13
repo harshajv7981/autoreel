@@ -1,0 +1,87 @@
+{
+  "$id": "https://schemas.livecart.invalid/rights_record.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rights record",
+  "description": "One record per source in the rights ledger. Documents are referenced by ID only; the documents themselves never go in the repo.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "rights_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "granted_by": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "document_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{3,64}$",
+      "description": "ID of the consent or licence document in private storage"
+    },
+    "allows": {
+      "enum": [
+        "internal_benchmark",
+        "internal_benchmark_and_clips"
+      ]
+    },
+    "regions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^([A-Z]{2}|WORLD)$"
+      }
+    },
+    "channels": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "valid_from": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "expires": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/date"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "enum": [
+        "active",
+        "revoked"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "rights_id",
+    "owner",
+    "granted_by",
+    "document_ref",
+    "allows",
+    "regions",
+    "channels",
+    "valid_from",
+    "expires",
+    "status"
+  ],
+  "additionalProperties": false
+}

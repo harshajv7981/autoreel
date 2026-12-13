@@ -1,0 +1,77 @@
+{
+  "$id": "https://schemas.livecart.invalid/feed_message.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Feed message",
+  "description": "One line of feed.jsonl: a sports event-data feed message, timed in media time.",
+  "type": "object",
+  "properties": {
+    "recording_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "match_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "feed_msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "media_ms": {
+      "$ref": "defs.schema.json#/$defs/media_ms"
+    },
+    "kind": {
+      "enum": [
+        "goal",
+        "goal_disallowed",
+        "kickoff",
+        "period_end",
+        "card",
+        "substitution",
+        "other"
+      ]
+    },
+    "team": {
+      "enum": [
+        "home",
+        "away",
+        null
+      ]
+    },
+    "player": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "match_minute": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 200
+    },
+    "score_after": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/score"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "recording_id",
+    "match_id",
+    "feed_msg_id",
+    "media_ms",
+    "kind",
+    "team",
+    "player",
+    "match_minute",
+    "score_after"
+  ],
+  "additionalProperties": false
+}

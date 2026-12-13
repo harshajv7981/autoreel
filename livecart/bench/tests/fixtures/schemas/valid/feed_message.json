@@ -1,0 +1,14 @@
+{
+  "recording_id": "rec_0042",
+  "match_id": "match_0042",
+  "feed_msg_id": "feed-77",
+  "media_ms": 2401500,
+  "kind": "goal",
+  "team": "away",
+  "player": "A. Player",
+  "match_minute": 38,
+  "score_after": {
+    "home": 0,
+    "away": 1
+  }
+}
