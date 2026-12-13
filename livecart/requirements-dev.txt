@@ -1,5 +1,7 @@
-# livecart P0 bench: test and lint dependencies (milestone 1)
+# livecart P0 bench: runtime, test and lint dependencies (milestones 1 and 2)
+aiohttp>=3.9,<4
 jsonschema>=4.18,<5
 numpy>=1.26
 pytest>=8
 ruff>=0.6
+streamlink>=6

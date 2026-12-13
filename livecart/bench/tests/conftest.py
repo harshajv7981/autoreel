@@ -1,3 +1,4 @@
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -28,3 +29,18 @@ def synth_pair(request, tmp_path_factory):
     a = generate(base / "a", request.param, seed=7, duration_s=SYNTH_SECONDS)
     b = generate(base / "b", request.param, seed=7, duration_s=SYNTH_SECONDS)
     return request.param, a, b
+
+
+@pytest.fixture(scope="session")
+def sports_recording(tmp_path_factory):
+    """A packaged 40 s synthetic sports recording (with chat and feed), for the re-streamer."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is needed for the re-streamer tests")
+    from livecart.bench.replay.package.packager import package
+
+    base = tmp_path_factory.mktemp("sports_recording")
+    src = generate(base / "src", "sports", seed=11, duration_s=SYNTH_SECONDS)
+    meta = json.loads(src["manifest.json"].read_bytes())
+    package(src["video.mp4"], base / "pkg", meta["recording_id"], "sports", "synthetic", "synthetic", "synthetic",
+            chat=src["chat.jsonl"], feed=src["feed.jsonl"], match_id=meta["match_id"])
+    return base / "pkg"

@@ -108,3 +108,27 @@ def test_media_ms_must_be_an_integer():
     clock, _ = make("turbo")
     with pytest.raises(ValueError):
         clock.sleep_until(1.5)
+
+
+def test_wall_seconds_until():
+    clock, ft = make("10x")
+    assert clock.wall_seconds_until(1000) == 0.1
+    ft.ns += 100_000_000
+    assert clock.wall_seconds_until(1000) == 0.0
+    turbo, _ = make("turbo")
+    assert turbo.wall_seconds_until(10**9) == 0.0
+
+
+def test_wall_ns_to_media_ms():
+    clock, ft = make("10x", start_ms=500)
+    assert clock.wall_ns_to_media_ms(ft.ns + 250_000_000) == 3000
+
+
+def test_asleep_until():
+    import asyncio
+
+    clock = Clock("100x")
+    reached = asyncio.run(clock.asleep_until(2000))  # about 20 ms of wall time
+    assert 2000 <= reached < 2000 + 2000
+    turbo, ft = make("turbo")
+    assert asyncio.run(turbo.asleep_until(5000)) == 5000 and ft.slept == []

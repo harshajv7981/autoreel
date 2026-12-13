@@ -7,7 +7,7 @@ This folder starts with **P0, the replay bench**: recorded streams, ground-truth
 a re-streamer that plays recordings back as live HLS, and a harness that proves the same
 input gives a byte-identical event log. Every later phase is measured on it.
 
-## What's here (P0 milestone 1)
+## What's here (P0 milestones 1 and 2)
 
 ```
 livecart/
@@ -19,11 +19,12 @@ livecart/
       schemas.py           loads schemas/ and validates records
       ff.py                ffmpeg helpers, copied from autoreel/ff.py
     replay/synth/          synthetic test stream and its exact labels
+    replay/package/        packager: a video file into 2 s HLS segments with hashes
+    replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
 
-Still to come, one PR each: the packager and re-streamer (milestone 2), the reference
-pipeline (3), the determinism checker and reports (4), the recorder and rights ledger
+Still to come, one PR each: the reference pipeline (3), the determinism checker and reports (4), the recorder and rights ledger
 (5), and the label tools (6).
 
 ## Rules every file follows
@@ -72,9 +73,72 @@ It writes `video.mp4` (640x360, 25 fps, H.264 + AAC, a keyframe every 2 s), `cha
 `labels/goals.jsonl` and `manifest.json`. The same profile, seed and duration give the
 same bytes on the same machine and ffmpeg build.
 
+## Packager
+
+Turns one recording into the layout every later tool reads:
+
+```
+python -m livecart.bench.replay.package /tmp/synth/video.mp4 /tmp/rec \
+  --recording-id synth_sports_s1 --category sports --rights-id synthetic \
+  --source-kind synthetic --platform synthetic \
+  --chat /tmp/synth/chat.jsonl --feed /tmp/synth/feed.jsonl
+```
+
+It writes `manifest.json`, `video/index.m3u8`, `video/seg_NNNNNN.ts` (2 s each, each
+starting on a keyframe), `video/segments.jsonl` (timing, size and SHA-256 per segment),
+`video/frames.framemd5` (one MD5 per decoded frame), the chat and feed copied after
+validation, and `hashes.sha256` (check with `sha256sum -c`). H.264 with AAC is copied;
+anything else is re-encoded once with fixed settings (`--reencode` forces it). The output
+folder must not exist yet, and nothing is left behind if packaging fails. Packaging the
+same input twice gives identical segment hashes.
+
+## Re-streamer
+
+Plays packaged recordings back as live streams on one media-time clock:
+
+```
+python -m livecart.bench.replay.serve /tmp/rec /tmp/rec@30000:late --speed 10x --scale-extinf
+```
+
+Each argument is `REC_DIR[@OFFSET_MS[:STREAM_ID]]`. For each stream it serves:
+
+- `/{stream}/index.m3u8`: a sliding-window live playlist (`--window`, default 6) that
+  grows as the clock reaches each segment's end, with `#EXT-X-ENDLIST` at the end
+- `/{stream}/seg_NNNNNN.ts`: segments, 404 until published
+- `/{stream}/eventsub`: chat over WebSocket in Twitch EventSub `channel.chat.message`
+  shape, each message sent when the clock reaches its time
+- feed messages POSTed to `--feed-url` as their time comes
+- `/status`: clock, per-stream position and every segment fetch
+
+`--speed` takes `1x`, any multiple such as `10x`, or `turbo` (everything available at
+once). `--faults FILE` applies a seeded fault schedule (`faults.make_schedule`): a
+discontinuity, an ad break (`CUE-OUT`/`CUE-IN`), a late segment, a missing segment (404),
+a stall (503 for a while, forcing a reconnect) and a repeated segment.
+
+### 10x over HTTP needs `--scale-extinf`
+
+HLS clients reload the playlist about once per segment duration of *their* time. At 10x a
+normal playlist still says 2 s segments, so ffmpeg and Streamlink reload every 2 s while
+ten new segments appear: with a 6-segment window they lose segments, with a 30-segment
+window they fall about 10 segments behind. `--scale-extinf` divides `EXTINF` and
+`TARGETDURATION` by the speed, so clients reload every 0.2 s. Measured on a 600 s
+recording (300 segments):
+
+| Client at 10x | Plain playlist | `--scale-extinf` |
+| --- | --- | --- |
+| ffmpeg 6.1 | 9.83x, 120 segments missing | 9.99x, none missing, at most 1 behind |
+| Streamlink 8.6 | (similar on a 60 s run: 10 missing) | 10.03x, none missing, at most 1 behind |
+
+The probe measures this against the gate (at least 9.9x, nothing missing, never more than
+3 segments behind):
+
+```
+python -m livecart.bench.replay.serve.probe /tmp/rec --speed 10x --client streamlink --scale-extinf
+```
+
 ## Running the tests
 
-Needs Python 3.11+, ffmpeg and ffprobe.
+Needs Python 3.12+, ffmpeg and ffprobe. The Streamlink test is skipped when `streamlink` is not installed.
 
 ```
 python -m pip install -r livecart/requirements-dev.txt
