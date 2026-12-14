@@ -36,3 +36,20 @@ jobs:
 
       - name: Run tests
         run: python -m pytest livecart/bench/tests -q
+
+      - name: Run the P0 gate on the synthetic stream
+        run: python -m livecart.bench.harness.gate --synthetic --out gate-out
+
+      - name: Keep the gate reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livecart-gate
+          path: |
+            gate-out/gate.md
+            gate-out/gate.json
+            gate-out/**/report.md
+            gate-out/**/report.json
+            gate-out/**/check.md
+            gate-out/**/trace.jsonl
+          if-no-files-found: warn

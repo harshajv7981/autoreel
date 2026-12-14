@@ -96,9 +96,21 @@ class _Walker:
         return Segment(**base, data=data, status="ok" if data is not None else "missing")
 
 
-def disk_segments(rec_dir: Path, schedule: dict | None = None, stream: str = "") -> Iterator[Segment]:
+def _note(stats: list[dict] | None, entry: Entry, seg: Segment, lag: int, not_found: int, unavailable: int) -> None:
+    """One line of client stats per playlist entry: when it arrived (wall clock, never
+    hashed), how far behind the newest listed entry the client was, and how many 404s
+    and 503s it saw on the way. The report reads these; the event log never does."""
+    if stats is not None:
+        stats.append({"msn": entry.msn, "index": seg.index, "status": seg.status, "discontinuity": seg.discontinuity,
+                      "start_ms": seg.start_ms, "duration_ms": seg.duration_ms, "arrival_ns": time.monotonic_ns(),
+                      "lag": lag, "not_found": not_found, "unavailable": unavailable})
+
+
+def disk_segments(rec_dir: Path, schedule: dict | None = None, stream: str = "",
+                  stats: list[dict] | None = None) -> Iterator[Segment]:
     """Every segment of a packaged recording, read from disk. With a fault schedule,
-    the playlist and missing segments are those the re-streamer would serve."""
+    the playlist and missing segments are those the re-streamer would serve (late
+    segments and stalls only change timing, so they have no effect on disk)."""
     from ...replay.serve.stream import LiveStream
 
     rec_dir = Path(rec_dir)
@@ -113,28 +125,38 @@ def disk_segments(rec_dir: Path, schedule: dict | None = None, stream: str = "")
         return (rec_dir / "video" / name).read_bytes()
 
     for entry in entries:
-        yield walker.step(entry, fetch)
+        seg = walker.step(entry, fetch)
+        _note(stats, entry, seg, 0, 0, 0)
+        yield seg
 
 
 def _get(url: str, timeout: float) -> tuple[int, bytes]:
+    """(HTTP status, body); status 0 when nothing is listening yet."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, b""
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, ConnectionRefusedError):
+            return 0, b""
+        raise
 
 
-def http_segments(playlist_url: str, rec_dir: Path, poll_s: float = 0.05, missing_tries: int = 3,
-                  timeout_s: float = 10.0, give_up_s: float = 120.0) -> Iterator[Segment]:
+def http_segments(playlist_url: str, rec_dir: Path, poll_s: float = 0.01, missing_tries: int = 3,
+                  timeout_s: float = 10.0, give_up_s: float = 120.0,
+                  stats: list[dict] | None = None) -> Iterator[Segment]:
     """Segments of a live stream, as the re-streamer publishes them.
 
     Polls the playlist every poll_s seconds of wall time (fast enough for 10x without
-    scaled playlists). 404 before the first playlist means not started yet; 503 means
+    scaled playlists, and fine-grained enough to time late segments at 10x). A refused
+    connection or a 404 before the first playlist means not started yet; 503 means
     stalled, so it waits and reconnects. A listed segment that answers 404 on
     missing_tries tries is missing."""
     walker = _Walker(rec_dir)
     base = playlist_url.rsplit("/", 1)[0] + "/"
     last_progress = time.monotonic()
+    seen = {"not_found": 0, "unavailable": 0}  # since the last segment was handed on
 
     def fetch(uri: str) -> bytes | None:
         url = uri if "://" in uri else base + uri
@@ -145,15 +167,20 @@ def http_segments(playlist_url: str, rec_dir: Path, poll_s: float = 0.05, missin
                 return body
             if status == 404:
                 tries += 1
+                seen["not_found"] += 1
                 if tries >= missing_tries:
                     return None
-            elif status != 503:
+            elif status == 503:
+                seen["unavailable"] += 1
+            else:
                 raise RuntimeError(f"segment {uri}: HTTP {status}")
             time.sleep(poll_s)
 
     while True:
         status, body = _get(playlist_url, timeout_s)
-        if status in (404, 503):
+        if status == 503:
+            seen["unavailable"] += 1
+        if status in (0, 404, 503) and not (status == 0 and walker.next_msn is not None):
             if time.monotonic() - last_progress > give_up_s:
                 raise TimeoutError(f"{playlist_url}: no playlist for {give_up_s:.0f} s (HTTP {status})")
             time.sleep(poll_s)
@@ -167,8 +194,12 @@ def http_segments(playlist_url: str, rec_dir: Path, poll_s: float = 0.05, missin
         new = [e for e in entries if walker.next_msn is None or e.msn >= walker.next_msn]
         if walker.next_msn is None and new and new[0].msn != 0:
             raise RuntimeError(f"{playlist_url}: joined late; the stream's first segment is gone")
+        newest = entries[-1].msn if entries else -1
         for entry in new:
-            yield walker.step(entry, fetch)
+            seg = walker.step(entry, fetch)
+            _note(stats, entry, seg, newest - entry.msn, seen["not_found"], seen["unavailable"])
+            seen["not_found"] = seen["unavailable"] = 0
+            yield seg
             last_progress = time.monotonic()
         if ended and not [e for e in entries if e.msn >= (walker.next_msn or 0)]:
             return

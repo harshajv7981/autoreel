@@ -20,13 +20,18 @@ def main(argv=None) -> None:
     ap.add_argument("--faults", type=Path, help="fault schedule to apply when reading from disk")
     ap.add_argument("--fault-stream", help="the schedule's stream id (default: the recording id)")
     ap.add_argument("--code-version", help="override the git commit recorded in the run manifest")
+    ap.add_argument("--workers", type=int, help="streams to run at once (the log doesn't depend on it)")
+    ap.add_argument("--ready-file", type=Path, help="touched just before the streams start")
+    ap.add_argument("--inject-wallclock", action="store_true",
+                    help="test hook: add a wall-clock field to every transition (the checker must catch it)")
     args = ap.parse_args(argv)
     schedule = faults.load(args.faults) if args.faults else None
     inputs = []
     for spec in args.recordings:
         rec, _, url = spec.partition("=")
         inputs.append(StreamInput(Path(rec), args.labels, url or None, schedule, args.fault_stream))
-    result = run(inputs, args.out, load_config(args.config), args.code_version)
+    result = run(inputs, args.out, load_config(args.config), args.code_version, workers=args.workers,
+                 inject_wallclock=args.inject_wallclock, ready_file=args.ready_file)
     print(json.dumps(result, indent=2))
 
 
