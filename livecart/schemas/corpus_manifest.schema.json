@@ -1,0 +1,136 @@
+{
+  "$id": "https://schemas.livecart.invalid/corpus_manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Corpus manifest",
+  "description": "corpus.json: every recording in the corpus with its rights record. The corpus hash is the SHA-256 of this file.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "as_of": {
+      "$ref": "defs.schema.json#/$defs/date",
+      "description": "Date the rights were checked against"
+    },
+    "ledger_sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256"
+    },
+    "recordings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "$ref": "defs.schema.json#/$defs/id"
+          },
+          "rights_id": {
+            "$ref": "defs.schema.json#/$defs/id"
+          },
+          "category": {
+            "$ref": "defs.schema.json#/$defs/category"
+          },
+          "source_kind": {
+            "enum": [
+              "partner_stream",
+              "licensed_file",
+              "public_domain",
+              "synthetic"
+            ]
+          },
+          "platform": {
+            "enum": [
+              "twitch",
+              "youtube",
+              "file",
+              "synthetic"
+            ]
+          },
+          "duration_ms": {
+            "$ref": "defs.schema.json#/$defs/duration_ms"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fps": {
+            "type": "string",
+            "pattern": "^[0-9]+/[0-9]+$"
+          },
+          "frame_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "has_chat": {
+            "type": "boolean"
+          },
+          "has_feed": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "$ref": "defs.schema.json#/$defs/sha256"
+          }
+        },
+        "required": [
+          "recording_id",
+          "rights_id",
+          "category",
+          "source_kind",
+          "platform",
+          "duration_ms",
+          "width",
+          "height",
+          "fps",
+          "frame_count",
+          "has_chat",
+          "has_feed",
+          "manifest_sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "recordings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "object",
+          "properties": {
+            "gear": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sports": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "gear",
+            "sports"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "recordings",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "as_of",
+    "ledger_sha256",
+    "recordings",
+    "totals"
+  ],
+  "additionalProperties": false
+}

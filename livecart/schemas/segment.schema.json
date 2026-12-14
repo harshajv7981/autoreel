@@ -30,6 +30,16 @@
     "keyframe_start": {
       "type": "boolean",
       "description": "The segment's first video frame is a keyframe"
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "pattern": "^#EXT-X-[A-Z0-9-]+(:.{1,500})?$"
+      },
+      "description": "HLS tags that came before this segment in a live recording (discontinuity, ad markers, date ranges); absent when there were none"
     }
   },
   "required": [
