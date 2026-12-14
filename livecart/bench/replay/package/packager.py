@@ -77,20 +77,69 @@ def _extinf_us(playlist: Path) -> list[tuple[str, int]]:
     return out
 
 
-def _first_frame_is_key(segment: Path) -> bool:
+def first_frame_is_key(segment: Path) -> bool:
     proc = ff.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
                    "-show_entries", "frame=key_frame", "-of", "json", segment])
     frames = json.loads(proc.stdout).get("frames", [])
     return bool(frames) and int(frames[0].get("key_frame", 0)) == 1
 
 
-def _copy_jsonl(src: Path, dst: Path, schema: str, recording_id: str) -> None:
+def _read_jsonl(src: Path, schema: str, recording_id: str) -> list[dict]:
     records = canonical.read_jsonl(src)
+    _check_records(records, schema, recording_id, src.name)
+    return records
+
+
+def _check_records(records: list[dict], schema: str, recording_id: str, name: str) -> None:
     for i, rec in enumerate(records):
-        schemas.validate(schema, rec, where=f"{src.name} line {i + 1}")
+        schemas.validate(schema, rec, where=f"{name} line {i + 1}")
         if rec["recording_id"] != recording_id:
-            raise PackageError(f"{src.name} line {i + 1} is for {rec['recording_id']}, not {recording_id}")
-    canonical.write_jsonl(dst, records)
+            raise PackageError(f"{name} line {i + 1} is for {rec['recording_id']}, not {recording_id}")
+
+
+def write_recording(out_dir: Path, segments: list[dict], chat: list[dict] | None, feed: list[dict] | None, *,
+                    recording_id: str, category: str, rights_id: str, source_kind: str, platform: str,
+                    channel: str | None = None, match_id: str | None = None) -> dict:
+    """Finish a recording folder whose video/ already holds index.m3u8, the segments and
+    segments.jsonl: write the frame MD5s, chat and feed, hashes.sha256 and manifest.json.
+    Shared by the packager and the recorder, so both give the same layout."""
+    out_dir = Path(out_dir)
+    video_dir = out_dir / "video"
+    frames = ff.framemd5(video_dir / "index.m3u8")
+    (video_dir / "frames.framemd5").write_text("".join(line + "\n" for line in frames), encoding="utf-8")
+    if chat is not None:
+        _check_records(chat, "chat_message", recording_id, "chat.jsonl")
+        canonical.write_jsonl(out_dir / "chat.jsonl", chat)
+    if feed is not None:
+        _check_records(feed, "feed_message", recording_id, "feed.jsonl")
+        canonical.write_jsonl(out_dir / "feed.jsonl", feed)
+
+    files = sorted(p.relative_to(out_dir).as_posix() for p in out_dir.rglob("*") if p.is_file())
+    digests = {name: canonical.sha256_file(out_dir / name) for name in files}
+    (out_dir / "hashes.sha256").write_text(
+        "".join(f"{digests[name]}  {name}\n" for name in files), encoding="utf-8")
+    digests["hashes.sha256"] = canonical.sha256_file(out_dir / "hashes.sha256")
+
+    packaged = ff.probe(out_dir / segments[0]["file"])
+    video, audio = _streams(packaged)
+    rate = Fraction(video.get("avg_frame_rate") or video["r_frame_rate"])
+    if rate <= 0:
+        rate = Fraction(video["r_frame_rate"])
+    last = segments[-1]
+    manifest = {
+        "schema_version": 1, "recording_id": recording_id, "category": category,
+        "rights_id": rights_id,
+        "source": {"kind": source_kind, "platform": platform, "channel": channel},
+        "duration_ms": last["start_ms"] + last["duration_ms"],
+        "width": int(video["width"]), "height": int(video["height"]),
+        "fps": {"num": rate.numerator, "den": rate.denominator},
+        "frame_count": len(frames), "has_audio": audio is not None,
+        "has_chat": chat is not None, "has_feed": feed is not None, "match_id": match_id,
+        "files": dict(sorted(digests.items())),
+    }
+    schemas.validate("recording_manifest", manifest, where="manifest")
+    canonical.write_json(out_dir / "manifest.json", manifest)
+    return manifest
 
 
 def package(
@@ -136,47 +185,18 @@ def package(
             segments.append({
                 "index": i, "file": f"video/{name}", "start_ms": start_ms,
                 "duration_ms": max(1, end_ms - start_ms), "bytes": seg.stat().st_size,
-                "sha256": canonical.sha256_file(seg), "keyframe_start": _first_frame_is_key(seg),
+                "sha256": canonical.sha256_file(seg), "keyframe_start": first_frame_is_key(seg),
             })
             start_us += dur_us
         if not segments:
             raise PackageError("ffmpeg wrote no segments")
         canonical.write_jsonl(video_dir / "segments.jsonl", segments)
 
-        frames = ff.framemd5(video_dir / "index.m3u8")
-        (video_dir / "frames.framemd5").write_text("".join(line + "\n" for line in frames), encoding="utf-8")
-
-        if chat is not None:
-            _copy_jsonl(Path(chat), out_dir / "chat.jsonl", "chat_message", recording_id)
-        if feed is not None:
-            _copy_jsonl(Path(feed), out_dir / "feed.jsonl", "feed_message", recording_id)
-
-        files = sorted(p.relative_to(out_dir).as_posix() for p in out_dir.rglob("*") if p.is_file())
-        digests = {name: canonical.sha256_file(out_dir / name) for name in files}
-        (out_dir / "hashes.sha256").write_text(
-            "".join(f"{digests[name]}  {name}\n" for name in files), encoding="utf-8")
-        digests["hashes.sha256"] = canonical.sha256_file(out_dir / "hashes.sha256")
-
-        packaged = ff.probe(video_dir / "seg_000000.ts")
-        video, audio = _streams(packaged)
-        rate = Fraction(video.get("avg_frame_rate") or video["r_frame_rate"])
-        if rate <= 0:
-            rate = Fraction(video["r_frame_rate"])
-        last = segments[-1]
-        manifest = {
-            "schema_version": 1, "recording_id": recording_id, "category": category,
-            "rights_id": rights_id,
-            "source": {"kind": source_kind, "platform": platform, "channel": channel},
-            "duration_ms": last["start_ms"] + last["duration_ms"],
-            "width": int(video["width"]), "height": int(video["height"]),
-            "fps": {"num": rate.numerator, "den": rate.denominator},
-            "frame_count": len(frames), "has_audio": audio is not None,
-            "has_chat": chat is not None, "has_feed": feed is not None, "match_id": match_id,
-            "files": dict(sorted(digests.items())),
-        }
-        schemas.validate("recording_manifest", manifest, where="manifest")
-        canonical.write_json(out_dir / "manifest.json", manifest)
-        return manifest
+        chat_records = _read_jsonl(Path(chat), "chat_message", recording_id) if chat is not None else None
+        feed_records = _read_jsonl(Path(feed), "feed_message", recording_id) if feed is not None else None
+        return write_recording(out_dir, segments, chat_records, feed_records, recording_id=recording_id,
+                               category=category, rights_id=rights_id, source_kind=source_kind, platform=platform,
+                               channel=channel, match_id=match_id)
     except BaseException:
         shutil.rmtree(out_dir, ignore_errors=True)
         raise

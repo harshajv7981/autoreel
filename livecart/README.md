@@ -7,7 +7,7 @@ This folder starts with **P0, the replay bench**: recorded streams, ground-truth
 a re-streamer that plays recordings back as live HLS, and a harness that proves the same
 input gives a byte-identical event log. Every later phase is measured on it.
 
-## What's here (P0 milestones 1 to 4)
+## What's here (P0 milestones 1 to 5)
 
 ```
 livecart/
@@ -22,6 +22,8 @@ livecart/
     replay/synth/          synthetic test stream and its exact labels
     replay/package/        packager: a video file into 2 s HLS segments with hashes
     replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
+    replay/record/         recorder: a live stream's segments, chat and feed into the corpus
+    replay/corpus/         rights ledger and corpus manifest
     harness/refpipe/       reference pipeline: sampler, dedup, oracle, vote, event state machine
     harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
     harness/report.py      report.json and report.md for one run
@@ -30,7 +32,7 @@ livecart/
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
 
-Still to come, one PR each: the recorder and rights ledger (5), and the label tools (6).
+Still to come: the label tools (milestone 6).
 
 ## Rules every file follows
 
@@ -58,6 +60,11 @@ Still to come, one PR each: the recorder and rights ledger (5), and the label to
 | `detection` | one detected box on one sampled frame |
 | `event_transition` | one state change in `events.jsonl` |
 | `run_manifest` | the first line of `events.jsonl`: hashes of every input |
+| `segment` | one line of `video/segments.jsonl`: timing, size, hash and any playlist tags |
+| `fault_schedule` | faults the re-streamer injects into a stream |
+| `capture_entry` | one line of the recorder's raw segment log |
+| `chat_capture` | one chat message as the recorder received it, before alignment |
+| `corpus_manifest` | `corpus.json`: every recording in the corpus and its rights |
 
 Shared types (ids, media time, boxes, scores) are in `schemas/defs.schema.json`.
 
@@ -142,6 +149,84 @@ The probe measures this against the gate (at least 9.9x, nothing missing, never 
 ```
 python -m livecart.bench.replay.serve.probe /tmp/rec --speed 10x --client streamlink --scale-extinf
 ```
+
+## Rights ledger and corpus manifest
+
+Nothing is recorded or kept without a rights record. The ledger is `rights.jsonl`, one
+`rights_record` per line (or a single record as `.json`): who granted what, for which
+channels, from when until when, and whether it allows clips. The consent or licence
+itself stays in private storage and the record names it only by `document_ref`. Footage,
+chat logs and the ledger stay out of this repository.
+
+```
+python -m livecart.bench.replay.corpus ledger --ledger rights.jsonl
+python -m livecart.bench.replay.corpus build /corpus --ledger rights.jsonl --out /corpus/corpus.json
+```
+
+`ledger` validates every record and lists what stops each one on a date (revoked, not
+started, expired). `build` checks every recording folder under the root: the manifest
+against its schema, every file against its hash, `hashes.sha256` against the manifest,
+chat and feed against their flags, no repeated recording IDs, and an active rights record
+that covers the recording's channel. It writes `corpus.json` (recordings sorted by ID,
+with rights, category, duration, resolution, fps, frame count and the manifest's hash,
+plus hours per category) only when everything passes, and prints its SHA-256: that is
+the corpus hash a run report names. Both exit 1 on any problem; `--as-of DATE` checks
+another day.
+
+## Recorder
+
+Records a live stream into a corpus folder with the packager's layout, so everything
+that reads packaged recordings reads recorded ones too.
+
+```
+export TWITCH_CLIENT_ID=... TWITCH_USER_TOKEN=... LIVECART_USER_SALT=...
+python -m livecart.bench.replay.record https://www.twitch.tv/somechannel /corpus/gear_0001 \
+  --recording-id gear_0001 --category gear --rights-id rights_0003 --ledger rights.jsonl \
+  --channel somechannel --platform twitch --chat twitch --duration-s 3600
+```
+
+- **Rights first.** The rights record must be active on the day and name the channel;
+  otherwise it exits 2 before fetching anything.
+- **Video.** Streamlink resolves the page to an HLS playlist (an `.m3u8` URL is used as
+  is); the recorder polls it and saves every segment once, in order, with its playlist
+  tags (discontinuity, `CUE-OUT`/`CUE-IN` ad markers, date ranges, gaps) and
+  program-date-time. A segment that keeps answering 404 is noted as missing, one that
+  fell out of the window before it was fetched as dropped, and a re-listed one as a
+  repeat. Encrypted streams and fragmented MP4 are refused.
+- **Media time.** Each segment's start is its program-date-time minus the first saved
+  segment's (or the playlist durations added up when the stream gives none). A segment
+  after a gap gets a discontinuity.
+- **Chat.** Twitch chat comes over EventSub (`channel.chat.message` on a WebSocket),
+  subscribed through Helix with the client ID and user token from the environment (scope
+  `user:read:chat`); they are never written down. Each message keeps the time Twitch
+  stamped and the time it arrived, and is aligned to the video by program-date-time.
+  YouTube chat comes from a yt-dlp download (`--youtube-chat chat.live_chat.json`),
+  converted after the capture. Chat users are kept only as a pseudonymous key, an HMAC of
+  the platform user ID under `LIVECART_USER_SALT`; names and platform IDs are never
+  stored. `--keep-user-keys` keeps logins instead and only works for a loopback source.
+- **Feed.** `--feed` runs a receiver on `POST /feed`. Messages already in the
+  `feed_message` shape go into `feed.jsonl`; a licensed feed's own format needs an
+  adapter, and until then its messages stay in the capture and are counted as unconverted.
+- **Output.** The folder gets everything the packager writes, plus `capture/` with the
+  raw segment log, chat and feed as received. Ctrl-C stops the capture and still
+  assembles what was saved.
+
+The Twitch and YouTube parts follow the platforms' documentation but haven't been run
+against them yet: that needs the Twitch developer app, a token and partner consent.
+
+### Closed loop
+
+```
+python -m livecart.bench.replay.record.loop /tmp/rec --out /tmp/loop --speed 1x [--faults faults.json]
+```
+
+Plays a packaged recording through the re-streamer, records it as if it were a live
+channel, and compares: every served segment must come back with the same bytes and
+timing, the decoded frames and the playlist must match, and every chat and feed message
+must come back with the same times. With faults, missing segments must be absent, ad
+and discontinuity tags kept and repeats saved once. Writes `loop.json`, exits 1 on a
+difference. The tests run it at turbo, at 10x and through faults; a 10-minute recording
+at 1x passes too.
 
 ## Reference pipeline
 

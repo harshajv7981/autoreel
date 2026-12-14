@@ -1,0 +1,105 @@
+{
+  "$id": "https://schemas.livecart.invalid/capture_entry.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capture entry",
+  "description": "One line of video/capture.jsonl: one live playlist entry as the recorder saw it. A record of the capture, so it holds wall-clock times; nothing hashes it for determinism.",
+  "type": "object",
+  "properties": {
+    "msn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Media sequence number in the live playlist"
+    },
+    "uri": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 2000,
+      "description": "Segment URI as listed, with any query string removed; null for a dropped entry"
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^#EXT-X-[A-Z0-9-]+(:.{1,500})?$"
+      }
+    },
+    "program_date_time": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 40
+    },
+    "extinf_us": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "missing",
+        "repeat",
+        "dropped"
+      ],
+      "description": "missing: listed but never served; dropped: fell out of the window before the recorder saw it; repeat: the same URI listed again"
+    },
+    "file": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^seg_[0-9]{6}\\.ts$"
+    },
+    "bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "sha256": {
+      "oneOf": [
+        {
+          "$ref": "defs.schema.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "not_found": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unavailable": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "received_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Unix time in milliseconds (UTC)"
+    }
+  },
+  "required": [
+    "msn",
+    "uri",
+    "tags",
+    "program_date_time",
+    "extinf_us",
+    "status",
+    "file",
+    "bytes",
+    "sha256",
+    "not_found",
+    "unavailable",
+    "received_unix_ms"
+  ],
+  "additionalProperties": false
+}

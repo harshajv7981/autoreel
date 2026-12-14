@@ -1,0 +1,66 @@
+[
+  {
+    "record": {
+      "schema_version": 1,
+      "as_of": "14 Dec 2026",
+      "ledger_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "recordings": [
+        {
+          "recording_id": "synth_gear_s2",
+          "rights_id": "synthetic",
+          "category": "gear",
+          "source_kind": "synthetic",
+          "platform": "synthetic",
+          "duration_ms": 60000,
+          "width": 640,
+          "height": 360,
+          "fps": "25/1",
+          "frame_count": 1500,
+          "has_chat": true,
+          "has_feed": false,
+          "manifest_sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "totals": {
+        "recordings": 1,
+        "duration_ms": {
+          "gear": 60000,
+          "sports": 0
+        }
+      }
+    },
+    "expect": "$.as_of"
+  },
+  {
+    "record": {
+      "schema_version": 1,
+      "as_of": "2026-12-14",
+      "ledger_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "recordings": [
+        {
+          "recording_id": "synth_gear_s2",
+          "rights_id": "synthetic",
+          "category": "gear",
+          "source_kind": "synthetic",
+          "platform": "synthetic",
+          "duration_ms": 60000,
+          "width": 640,
+          "height": 360,
+          "fps": 25,
+          "frame_count": 1500,
+          "has_chat": true,
+          "has_feed": false,
+          "manifest_sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "totals": {
+        "recordings": 1,
+        "duration_ms": {
+          "gear": 60000,
+          "sports": 0
+        }
+      }
+    },
+    "expect": "$.recordings[0].fps"
+  }
+]

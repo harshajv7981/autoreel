@@ -1,0 +1,294 @@
+"""The recorder (milestone 5, plan piece 3): HLS parsing, chat keys, converters, the
+rights check, and the closed loop against the local re-streamer."""
+import asyncio
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+
+from livecart.bench.common import canonical, schemas
+from livecart.bench.replay.corpus import corpus
+from livecart.bench.replay.corpus import ledger as ledger_mod
+from livecart.bench.replay.record import __main__ as record_cli
+from livecart.bench.replay.record import chat, hls, loop, twitch, youtube_chat
+from livecart.bench.replay.record.assemble import assemble
+from livecart.bench.replay.record.recorder import Job, is_loopback, record
+
+from .conftest import needs_ffmpeg
+
+LIVE = """#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-TARGETDURATION:2
+#EXT-X-MEDIA-SEQUENCE:40
+#EXT-X-DISCONTINUITY-SEQUENCE:1
+#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:01:20.000Z
+#EXTINF:2.000,
+seg_000040.ts?token=abc
+#EXT-X-CUE-OUT:DURATION=4
+#EXTINF:2.000,
+seg_000041.ts
+#EXT-X-CUE-IN
+#EXT-X-DISCONTINUITY
+#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:01:30.500Z
+#EXTINF:1.5,
+seg_000042.ts
+"""
+
+
+def test_parse_keeps_segment_tags_and_carries_program_date_time():
+    pl = hls.parse(LIVE)
+    assert pl.first_msn == 40 and not pl.ended and pl.unsupported is None
+    assert [i.msn for i in pl.items] == [40, 41, 42]
+    assert pl.items[0].tags == []  # playlist-level tags, DISCONTINUITY-SEQUENCE included, are not kept
+    assert pl.items[1].tags == ["#EXT-X-CUE-OUT:DURATION=4"]
+    assert pl.items[2].tags == ["#EXT-X-CUE-IN", "#EXT-X-DISCONTINUITY"]
+    assert [i.pdt for i in pl.items] == ["2026-01-01T00:01:20.000Z", "2026-01-01T00:01:22.000Z",
+                                         "2026-01-01T00:01:30.500Z"]
+    assert [i.extinf_us for i in pl.items] == [2_000_000, 2_000_000, 1_500_000]
+    assert hls.strip_query(pl.items[0].uri) == "seg_000040.ts"
+    assert hls.parse(LIVE + "#EXT-X-ENDLIST\n").ended
+
+
+def test_program_date_time_round_trips():
+    ms = hls.pdt_to_unix_ms("2026-01-01T00:01:30.500Z")
+    assert hls.unix_ms_to_pdt(ms) == "2026-01-01T00:01:30.500Z"
+    assert hls.pdt_to_unix_ms("2026-01-01T05:31:30.500+05:30") == ms
+
+
+def test_parse_reads_master_playlists_and_refuses_what_it_cant_hold():
+    master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n" \
+             "#EXT-X-STREAM-INF:RESOLUTION=1280x720,BANDWIDTH=3000000\nhigh.m3u8\n"
+    assert hls.parse(master).variants == [(800000, "low.m3u8"), (3000000, "high.m3u8")]
+    assert "encrypted" in hls.parse(LIVE.replace("#EXTINF:2.000,\nseg_000040",
+                                                 '#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXTINF:2.000,\nseg_000040')
+                                    ).unsupported
+    assert hls.parse(LIVE.replace("#EXT-X-VERSION:6", "#EXT-X-VERSION:6\n#EXT-X-KEY:METHOD=NONE")).unsupported is None
+    assert "fragmented MP4" in hls.parse(LIVE.replace("#EXT-X-VERSION:6", '#EXT-X-VERSION:6\n#EXT-X-MAP:URI="i.mp4"')
+                                         ).unsupported
+    with pytest.raises(hls.CaptureError):
+        hls.parse("not a playlist")
+
+
+def test_user_keys_are_pseudonymous():
+    a = chat.pseudonymizer(b"0123456789abcdef", "twitch")
+    assert a("12345") == a("12345")
+    assert a("12345") != a("12346")
+    assert a("12345") != chat.pseudonymizer(b"0123456789abcdeX", "twitch")("12345")
+    assert a("12345") != chat.pseudonymizer(b"0123456789abcdef", "youtube")("12345")
+    assert chat.KEY_RE.match(a("12345")) and "12345" not in a("12345")
+    event = {"chatter_user_id": "12345", "chatter_user_login": "someone"}
+    assert chat.twitch_user_key(b"0123456789abcdef")(event) == a("12345")
+    with pytest.raises(ValueError):
+        chat.pseudonymizer(b"short", "twitch")
+    assert chat.keep_login(event) == "someone"
+    with pytest.raises(ValueError):
+        chat.keep_login({"chatter_user_login": "Has Spaces"})
+
+
+def _yt_line(msg_id, author, usec, runs):
+    item = {"liveChatTextMessageRenderer": {"id": msg_id, "authorExternalChannelId": author,
+                                            "timestampUsec": str(usec), "message": {"runs": runs},
+                                            "authorName": {"simpleText": "Real Name"}}}
+    return json.dumps({"replayChatItemAction": {"actions": [{"addChatItemAction": {"item": item}}]}})
+
+
+def test_youtube_chat_converts_text_messages_only(tmp_path):
+    paid = json.dumps({"replayChatItemAction": {"actions": [{"addChatItemAction": {"item": {
+        "liveChatPaidMessageRenderer": {"id": "p1"}}}}]}})
+    src = tmp_path / "chat.live_chat.json"
+    src.write_text("\n".join([
+        _yt_line("ChwKGk/abc=", "UCx", 1767225600123456, [{"text": "nice "}, {"emoji": {"shortcuts": [":fire:"]}}]),
+        _yt_line("ChwKGk/abc=", "UCx", 1767225600123456, [{"text": "again"}]),  # the same message twice
+        paid,
+        _yt_line("m2", "UCy", 1767225601000000, [{"text": "hi"}]),
+        _yt_line("m3", "UCz", "not a number", [{"text": "bad"}]),
+    ]) + "\n")
+    out = tmp_path / "chat_capture.jsonl"
+    key = chat.pseudonymizer(b"0123456789abcdef", "youtube")
+    kept, skipped = youtube_chat.convert(src, out, key)
+    lines = canonical.read_jsonl(out)
+    assert (kept, len(lines)) == (2, 2) and skipped >= 1
+    for line in lines:
+        schemas.validate("chat_capture", line)
+    assert lines[0]["msg_id"] == "ChwKGk_abc_" and lines[0]["text"] == "nice :fire:"
+    assert lines[0]["sent_unix_ms"] == 1767225600123 and lines[0]["user_key"] == key("UCx")
+    assert "Real Name" not in out.read_text() and "UCx" not in out.read_text()
+
+
+def test_twitch_subscriber_against_a_stand_in_for_helix():
+    seen = {}
+
+    async def users(request):
+        if request.headers.get("Client-Id") != "cid" or request.headers.get("Authorization") != "Bearer tok":
+            return web.json_response({"message": "bad auth"}, status=401)
+        login = request.query.get("login")
+        if login == "missing":
+            return web.json_response({"data": []})
+        return web.json_response({"data": [{"id": "111" if login else "222"}]})
+
+    async def subscriptions(request):
+        seen["body"] = await request.json()
+        return web.json_response({"data": []}, status=202)
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_get("/helix/users", users)
+        app.router.add_post("/helix/eventsub/subscriptions", subscriptions)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/helix"
+        try:
+            await twitch.subscriber("SomeChannel", "cid", "tok", base)("session-1")
+            with pytest.raises(twitch.TwitchError, match="no Twitch user"):
+                await twitch.subscriber("missing", "cid", "tok", base)("session-1")
+            with pytest.raises(twitch.TwitchError, match="HTTP 401"):
+                await twitch.subscriber("SomeChannel", "cid", "wrong", base)("session-1")
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+    assert seen["body"] == {"type": "channel.chat.message", "version": "1",
+                            "condition": {"broadcaster_user_id": "111", "user_id": "222"},
+                            "transport": {"method": "websocket", "session_id": "session-1"}}
+
+
+def test_twitch_credentials_come_from_the_environment(monkeypatch):
+    monkeypatch.delenv("TWITCH_CLIENT_ID", raising=False)
+    monkeypatch.delenv("TWITCH_USER_TOKEN", raising=False)
+    with pytest.raises(twitch.TwitchError):
+        twitch.credentials()
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "cid")
+    monkeypatch.setenv("TWITCH_USER_TOKEN", "tok")
+    assert twitch.credentials() == ("cid", "tok")
+
+
+def test_record_refuses_before_touching_the_network(tmp_path):
+    rec = {"schema_version": 1, "rights_id": "r1", "owner": "x", "granted_by": "x", "document_ref": "DOC-1",
+           "allows": "internal_benchmark", "regions": ["IN"], "channels": ["allowed"], "valid_from": "2027-01-01",
+           "expires": None, "status": "active"}
+    led = ledger_mod.Ledger({"r1": rec}, "0" * 64)
+    called = []
+    for kw, as_of in (({"rights_id": "r1", "channel": "other"}, "2027-06-01"),
+                      ({"rights_id": "r1", "channel": "allowed"}, "2026-06-01"),
+                      ({"rights_id": "nope", "channel": "allowed"}, "2027-06-01")):
+        job = Job(source="http://192.0.2.1/never.m3u8", out_dir=tmp_path / "out", recording_id="x",
+                  category="gear", platform="twitch", on_ready=lambda url: called.append(url), **kw)
+        with pytest.raises(ledger_mod.RightsError, match="refusing"):
+            record(job, led, as_of)
+    assert called == [] and list(tmp_path.iterdir()) == []
+
+
+def test_cli_refuses_without_rights_and_guards_user_keys(tmp_path, capsys):
+    led = tmp_path / "rights.jsonl"
+    led.write_bytes(canonical.dumps_line({
+        "schema_version": 1, "rights_id": "r1", "owner": "x", "granted_by": "x", "document_ref": "DOC-1",
+        "allows": "internal_benchmark", "regions": ["IN"], "channels": ["allowed"], "valid_from": "2027-01-01",
+        "expires": None, "status": "revoked"}))
+    base = ["https://www.twitch.tv/allowed", str(tmp_path / "out"), "--recording-id", "x", "--category", "gear",
+            "--rights-id", "r1", "--ledger", str(led), "--channel", "allowed", "--platform", "twitch",
+            "--as-of", "2027-06-01"]
+    assert record_cli.main(base) == 2
+    assert "r1 is revoked" in capsys.readouterr().err
+    led.write_bytes(led.read_bytes().replace(b'"revoked"', b'"active"'))
+    with pytest.raises(SystemExit, match="loopback"):
+        record_cli.main(base + ["--keep-user-keys", "--chat", "twitch"])
+    assert is_loopback("http://127.0.0.1:8080/x.m3u8") and not is_loopback("https://www.twitch.tv/x")
+    assert not (tmp_path / "out").exists()
+
+
+@needs_ffmpeg
+def test_assemble_without_program_date_time(sports_recording, tmp_path):
+    """A stream with no program-date-time: times come from the playlist durations, and a
+    missing segment still advances the clock and marks a discontinuity."""
+    src = canonical.read_jsonl(sports_recording / "video" / "segments.jsonl")
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    entries = []
+    for s in src:
+        e = {"msn": s["index"], "uri": Path(s["file"]).name, "tags": [], "program_date_time": None,
+             "extinf_us": s["duration_ms"] * 1000, "status": "ok", "file": None, "bytes": None, "sha256": None,
+             "not_found": 0, "unavailable": 0, "received_unix_ms": 1_800_000_000_000 + s["start_ms"]}
+        if s["index"] == 5:
+            e["status"], e["not_found"] = "missing", 3
+        else:
+            name = f"seg_{len([x for x in entries if x['status'] == 'ok']):06d}.ts"
+            shutil.copyfile(sports_recording / s["file"], raw / name)
+            e.update(file=name, bytes=s["bytes"], sha256=s["sha256"])
+        schemas.validate("capture_entry", e)
+        entries.append(e)
+    canonical.write_jsonl(raw / "capture.jsonl", entries)
+    feed = canonical.read_jsonl(sports_recording / "feed.jsonl")
+    body = {k: v for k, v in feed[0].items() if k != "recording_id"}
+    (raw / "feed_capture.jsonl").write_text(json.dumps({"received_unix_ms": 1, "body": body}) + "\n"
+                                            + json.dumps({"received_unix_ms": 2, "body": {"vendor": "format"}}) + "\n")
+    out = tmp_path / "rec"
+    manifest, summary = assemble(raw, out, recording_id="nopdt_s1", category="sports", rights_id="synthetic",
+                                 source_kind="synthetic", platform="file", channel=None)
+    got = canonical.read_jsonl(out / "video" / "segments.jsonl")
+    want = [s for s in src if s["index"] != 5]
+    assert summary["timing"] == "playlist_durations"
+    assert [g["start_ms"] for g in got] == [w["start_ms"] for w in want]
+    assert [g["sha256"] for g in got] == [w["sha256"] for w in want]
+    assert got[5]["tags"] == ["#EXT-X-DISCONTINUITY"] and "tags" not in got[4]
+    assert summary["feed"] == {"kept": 1, "unconverted": 1}
+    assert canonical.read_jsonl(out / "feed.jsonl")[0]["recording_id"] == "nopdt_s1"
+    assert not raw.exists()
+    _, problems = corpus.verify_recording(out)
+    assert problems == [] and manifest["has_feed"] and not manifest["has_chat"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("speed", ["turbo", "10x"])
+def test_closed_loop_records_the_source_exactly(sports_recording, tmp_path, speed):
+    result = loop.run(sports_recording, tmp_path / "work", speed)
+    assert result["passed"], json.dumps(result["segments"])[:2000]
+    assert result["segments"]["identical"] and result["frames_identical"]
+    assert result["chat"]["identical"] and result["feed"]["identical"]
+    assert result["chat"]["recorded"] > 0 and result["feed"]["recorded"] > 0
+    rec = tmp_path / "work" / "recording"
+    assert (rec / "video" / "index.m3u8").read_bytes() == (sports_recording / "video" / "index.m3u8").read_bytes()
+    assert corpus.verify_recording(rec)[1] == []
+    assert json.loads((tmp_path / "work" / "loop.json").read_bytes())["passed"]
+
+
+@needs_ffmpeg
+def test_closed_loop_through_faults(sports_recording, tmp_path):
+    schedule = {"schema_version": 1, "seed": 0, "faults": [
+        {"stream": "loop", "kind": "ad_break", "segment": 2, "length": 3},
+        {"stream": "loop", "kind": "discontinuity", "segment": 8},
+        {"stream": "loop", "kind": "missing", "segment": 12},
+        {"stream": "loop", "kind": "repeat", "segment": 13},
+        {"stream": "loop", "kind": "stall", "segment": 15, "delay_ms": 3000},
+    ]}
+    path = tmp_path / "faults.json"
+    canonical.write_json(path, schedule)
+    result = loop.run(sports_recording, tmp_path / "work", "10x", path)
+    assert result["passed"], json.dumps(result["segments"])[:2000]
+    assert result["segments"]["recorded"] == result["segments"]["source"] == 19
+    tags = result["tags"]
+    assert tags.get("#EXT-X-CUE-OUT", 0) >= 1 and tags.get("#EXT-X-CUE-IN", 0) >= 1
+    assert tags.get("#EXT-X-DISCONTINUITY", 0) >= 2  # the scheduled one, and the one after the missing segment
+    entries = result["summary"]["capture"]
+    assert entries["missing"] == 1 and entries["repeat"] >= 1
+
+
+def test_chat_keeps_listening_after_the_video_ends():
+    """At 1x a message about the last second of video can arrive just after the last
+    segment; the recorder keeps reading for chat_tail_s before it waits for quiet."""
+    import time
+
+    class Quiet:
+        last_message_mono = 0.0
+
+    thread = chat.ChatThread.__new__(chat.ChatThread)
+    thread.chat = Quiet()
+    t0 = time.monotonic()
+    thread.wait_quiet(0.05, 2.0)
+    assert time.monotonic() - t0 < 0.2
+    t0 = time.monotonic()
+    thread.wait_quiet(0.05, 2.0, min_s=0.3)
+    assert 0.3 <= time.monotonic() - t0 < 1.0

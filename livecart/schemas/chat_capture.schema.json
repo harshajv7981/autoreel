@@ -1,0 +1,52 @@
+{
+  "$id": "https://schemas.livecart.invalid/chat_capture.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Chat capture",
+  "description": "One line of chat_capture.jsonl, written by the recorder as chat arrives and before it is aligned to the video. Users are already pseudonymous; names and platform user IDs are never stored.",
+  "type": "object",
+  "properties": {
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "user_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "source": {
+      "enum": [
+        "twitch_eventsub",
+        "youtube_chat"
+      ]
+    },
+    "sent_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Unix time in milliseconds (UTC)"
+    },
+    "received_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "When the platform delivered it, by the platform's clock"
+    },
+    "local_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "When the recorder got it, by the recorder's clock"
+    }
+  },
+  "required": [
+    "msg_id",
+    "user_key",
+    "text",
+    "source",
+    "sent_unix_ms",
+    "received_unix_ms",
+    "local_unix_ms"
+  ],
+  "additionalProperties": false
+}

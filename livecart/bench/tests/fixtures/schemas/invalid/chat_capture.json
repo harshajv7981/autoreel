@@ -1,0 +1,25 @@
+[
+  {
+    "record": {
+      "msg_id": "a1b2c3",
+      "user_key": "Some User",
+      "text": "which keyboard is that?",
+      "source": "twitch_eventsub",
+      "sent_unix_ms": 1765700001234,
+      "received_unix_ms": 1765700001300,
+      "local_unix_ms": 1765700001350
+    },
+    "expect": "$.user_key"
+  },
+  {
+    "record": {
+      "msg_id": "a1b2c3",
+      "user_key": "u_3f9a0c21d7e4b6a85c10",
+      "text": "which keyboard is that?",
+      "source": "twitch_eventsub",
+      "sent_unix_ms": 1765700001234,
+      "received_unix_ms": 1765700001300
+    },
+    "expect": "local_unix_ms"
+  }
+]

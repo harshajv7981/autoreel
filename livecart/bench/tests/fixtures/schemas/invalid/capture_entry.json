@@ -1,0 +1,40 @@
+[
+  {
+    "record": {
+      "msn": 12,
+      "uri": "seg_000012.ts",
+      "tags": [
+        "#EXT-X-DISCONTINUITY"
+      ],
+      "program_date_time": "2026-01-01T00:00:24.000Z",
+      "extinf_us": 2000000,
+      "status": "late",
+      "file": "seg_000012.ts",
+      "bytes": 182516,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "not_found": 0,
+      "unavailable": 0,
+      "received_unix_ms": 1765700000000
+    },
+    "expect": "$.status"
+  },
+  {
+    "record": {
+      "msn": 12,
+      "uri": "seg_000012.ts",
+      "tags": [
+        "#EXT-X-DISCONTINUITY"
+      ],
+      "program_date_time": "2026-01-01T00:00:24.000Z",
+      "extinf_us": 2000000,
+      "status": "ok",
+      "file": "video/seg_000012.ts",
+      "bytes": 182516,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "not_found": 0,
+      "unavailable": 0,
+      "received_unix_ms": 1765700000000
+    },
+    "expect": "$.file"
+  }
+]
