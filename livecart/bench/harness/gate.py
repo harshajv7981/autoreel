@@ -2,7 +2,7 @@
 run without the real corpus.
 
     python -m livecart.bench.harness.gate --synthetic --out /tmp/gate         # CI
-    python -m livecart.bench.harness.gate REC_DIR ... --labels DIR --out DIR  # a real corpus
+    python -m livecart.bench.harness.gate REC_DIR ... --labels DIR --ledger RIGHTS.json --out DIR
 
 Checks (pass marks inferred in the plan):
 1. byte_identical: three runs (10x over HTTP twice with different hash seeds, then
@@ -16,8 +16,10 @@ Checks (pass marks inferred in the plan):
    segment and was never more than 3 segments behind
 7. multi_stream: N copies of a recording (16 by default) on one re-streamer all play
    to the end with no segment missing or more than one segment late
-8. corpus_and_labels: needs the real corpus and the label tools (milestone 6);
-   reported as not checked
+8. corpus_and_labels: the corpus passes its file, hash and rights checks, the labels
+   pass every validator, and (real corpus only) double labels agree, the splits are
+   frozen and the plan's coverage targets are met (bench/labels/check.py). On the
+   synthetic stream only the first two decide.
 
 The plan's runs 1 and 2 of check 1 are meant for two machines and the full corpus;
 here they run on one machine, which is what CI can do. The gate writes gate.json and
@@ -30,10 +32,12 @@ import json
 import shutil
 import sys
 import threading
+from datetime import date
 from pathlib import Path
 
 from ..common import canonical, ff
 from ..common.clock import parse_speed
+from ..labels import check as labels_check
 from ..replay.serve import faults
 from ..replay.serve.server import Restreamer, ServerThread, StreamSpec
 from .check import RunSpec, check, recording_id
@@ -46,12 +50,12 @@ MAX_LAG = 3
 SYNTH_CONFIG = {"min_box_short_side_px": 48}  # synthetic boxes can be as small as 60 px
 
 
-def make_synthetic(out: Path, seconds: int) -> tuple[list[Path], Path]:
-    """Generate, package and label a sports and a gear recording. Returns (recordings, labels)."""
+def make_synthetic(out: Path, seconds: int) -> tuple[list[Path], Path, Path]:
+    """Generate, package and label a sports and a gear recording. Returns (recordings, labels, ledger)."""
     from ..replay.package.packager import package
     from ..replay.synth.generate import generate
 
-    recs, products, goals = [], [], []
+    recs, products, goals, catalog = [], [], [], {}
     for profile, seed in (("sports", 11), ("gear", 12)):
         src = generate(out / "src" / profile, profile, seed=seed, duration_s=seconds)
         meta = json.loads(src["manifest.json"].read_bytes())
@@ -64,11 +68,14 @@ def make_synthetic(out: Path, seconds: int) -> tuple[list[Path], Path]:
         products += canonical.read_jsonl(src["labels/products.jsonl"])
         if "labels/goals.jsonl" in src:
             goals += canonical.read_jsonl(src["labels/goals.jsonl"])
+        catalog.update((c["sku_id"], c) for c in canonical.read_jsonl(src["catalog.jsonl"]))
+        ledger = src["rights.json"]  # both carry the same "synthetic" record
     labels = out / "labels"
     labels.mkdir(parents=True, exist_ok=True)
     canonical.write_jsonl(labels / "products.jsonl", sorted(products, key=lambda r: r["label_id"]))
     canonical.write_jsonl(labels / "goals.jsonl", sorted(goals, key=lambda r: r["label_id"]))
-    return recs, labels
+    canonical.write_jsonl(labels / "catalog.jsonl", [catalog[k] for k in sorted(catalog)])
+    return recs, labels, ledger
 
 
 def check_decoding(recordings: list[Path]) -> dict:
@@ -131,7 +138,8 @@ def all_faults_seen(report_path: Path) -> bool:
 
 
 def run_gate(recordings: list[Path], labels: Path, out: Path, *, config: Path | None = None, fault_seed: int = 5,
-             multi: int = 16, multi_speed: str = "1x") -> dict:
+             multi: int = 16, multi_speed: str = "1x", ledgers: list[Path] | None = None,
+             catalog: Path | None = None, as_of: str | None = None, synthetic: bool = False) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     version = code_version()
     common = dict(config=config, version=version)
@@ -173,8 +181,15 @@ def run_gate(recordings: list[Path], labels: Path, out: Path, *, config: Path | 
         checks["multi_stream"] = check_multi_stream(first[0], multi, multi_speed)
     else:
         checks["multi_stream"] = {"passed": None, "note": "skipped (--multi 0)"}
-    checks["corpus_and_labels"] = {"passed": None,
-                                   "note": "needs the real corpus and the label tools (milestone 6)"}
+    if ledgers:
+        r = labels_check.run(recordings, ledgers, labels, catalog=catalog, as_of=as_of or date.today().isoformat(),
+                             targets=not synthetic)
+        (out / "8_corpus_and_labels.md").write_text(labels_check.render_md(r), encoding="utf-8")
+        checks["corpus_and_labels"] = r
+        if synthetic:
+            r["note"] = "synthetic: corpus and label validity decide; coverage targets apply to the real corpus"
+    else:
+        checks["corpus_and_labels"] = {"passed": None, "note": "give --ledger to check the corpus and labels"}
     ran = [c["passed"] for c in checks.values() if c["passed"] is not None]
     result = {"passed": all(ran), "code_version": version, "recordings": [recording_id(r) for r in recordings],
               "checks": checks}
@@ -200,6 +215,11 @@ def render_md(result: dict) -> str:
     if "per_stream" in ms:
         worst = max(v["max_late_ms"] for v in ms["per_stream"].values())
         lines.append(f"Multi-stream: {ms['streams']} streams at {ms['speed']}, worst lateness {worst} ms.")
+    cl = result["checks"]["corpus_and_labels"]
+    if "checks" in cl:
+        short = labels_check.describe_short(cl["checks"]["coverage"]) or "nothing"
+        lines.append(f"Corpus and labels: decided by {', '.join(cl['deciding'])}; short of target: {short} "
+                     "(see 8_corpus_and_labels.md).")
     lines.append("")
     return "\n".join(lines)
 
@@ -215,19 +235,24 @@ def main(argv=None) -> None:
     ap.add_argument("--fault-seed", type=int, default=5)
     ap.add_argument("--multi", type=int, default=16, help="streams for the multi-stream check (0 skips it)")
     ap.add_argument("--multi-speed", default="1x")
+    ap.add_argument("--ledger", type=Path, action="append", help="rights ledger file (repeatable)")
+    ap.add_argument("--catalog", type=Path, help="label catalog, if not LABELS/catalog.jsonl")
+    ap.add_argument("--as-of", help="date the rights must be valid on (default today)")
     a = ap.parse_args(argv)
     config = a.config
     if a.synthetic:
-        recs, labels = make_synthetic(a.out / "synthetic", a.seconds)
+        recs, labels, ledger = make_synthetic(a.out / "synthetic", a.seconds)
+        ledgers = [ledger]
         if config is None:
             config = a.out / "synthetic" / "config.json"
             config.write_text(json.dumps(SYNTH_CONFIG) + "\n", encoding="utf-8")
     else:
         if not a.recordings or not a.labels:
             ap.error("give recordings and --labels, or --synthetic")
-        recs, labels = a.recordings, a.labels
+        recs, labels, ledgers = a.recordings, a.labels, a.ledger
     result = run_gate(recs, labels, a.out, config=config, fault_seed=a.fault_seed, multi=a.multi,
-                      multi_speed=a.multi_speed)
+                      multi_speed=a.multi_speed, ledgers=ledgers, catalog=a.catalog, as_of=a.as_of,
+                      synthetic=a.synthetic)
     print((a.out / "gate.md").read_text(encoding="utf-8"))
     sys.exit(0 if result["passed"] else 1)
 

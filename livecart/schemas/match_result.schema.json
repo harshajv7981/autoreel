@@ -1,0 +1,47 @@
+{
+  "$id": "https://schemas.livecart.invalid/match_result.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Match result",
+  "description": "The final score of one match, from an event-data feed or a match report, used to check the goal labels.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "match_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "final_score": {
+      "$ref": "defs.schema.json#/$defs/score"
+    },
+    "covers_whole_match": {
+      "type": "boolean",
+      "description": "True when the recordings of this match start before kick-off and end after the final whistle, so every goal should be labeled"
+    },
+    "source": {
+      "enum": [
+        "event_feed",
+        "match_report",
+        "labeler",
+        "synthetic"
+      ]
+    },
+    "source_ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "Where the result came from, by ID (a feed match ID or a report reference), never a URL"
+    }
+  },
+  "required": [
+    "schema_version",
+    "match_id",
+    "final_score",
+    "covers_whole_match",
+    "source",
+    "source_ref"
+  ],
+  "additionalProperties": false
+}

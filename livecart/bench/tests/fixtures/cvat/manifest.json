@@ -1,0 +1,1 @@
+{"category": "gear", "duration_ms": 10000, "fps": {"den": 1, "num": 25}, "frame_count": 250, "height": 360, "recording_id": "cvat_fixture", "rights_id": "synthetic", "schema_version": 1, "source": {"channel": "fixturechannel", "kind": "synthetic", "platform": "synthetic"}, "width": 640}
