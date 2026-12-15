@@ -368,7 +368,7 @@ def test_twitch_token_refreshes_on_401_and_keeps_the_new_pair(tmp_path):
     assert seen["auth"][0] == "Bearer expired" and seen["deleted"] == "sub-1"
     assert json.loads(token_file.read_text()) == {"access_token": "fresh", "refresh_token": "r2"}
     assert token_file.stat().st_mode & 0o777 == 0o600
-    assert "fresh" not in repr(tokens) and "r2" not in repr(tokens)
+    assert repr(tokens) == "Tokens(client_id='cid', can_refresh=True)"  # no token in it
 
 
 def test_twitch_token_validation_and_a_dead_refresh_token(tmp_path):
