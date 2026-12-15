@@ -10,7 +10,11 @@ exit code 2.
 
 Chat:
   --chat twitch    EventSub over WebSocket. Needs TWITCH_CLIENT_ID and TWITCH_USER_TOKEN
-                   (scope user:read:chat) in the environment; never written to disk.
+                   (scope user:read:chat) in the environment. Add TWITCH_REFRESH_TOKEN
+                   (and TWITCH_CLIENT_SECRET for a Confidential app) to renew the token
+                   when it expires; TWITCH_TOKEN_FILE keeps the newest pair across
+                   restarts (see twitch.py). To record several channels at once on one
+                   chat connection, use python -m livecart.bench.replay.record.many.
   --chat ws://...  any EventSub-compatible WebSocket, such as the local re-streamer.
   --youtube-chat F a yt-dlp live chat download (chat.live_chat.json), converted after
                    the capture.
@@ -43,6 +47,11 @@ def _salt() -> bytes:
     return salt
 
 
+def twitch_hub(tokens: twitch.Tokens) -> chat_mod.ChatHub:
+    """A chat connection to Twitch EventSub that checks the token hourly. Not started."""
+    return chat_mod.ChatHub(twitch.EVENTSUB_WS, extras=(lambda stop: twitch.keep_valid(tokens, stop),))
+
+
 def build_job(a: argparse.Namespace) -> recorder.Job:
     if a.keep_user_keys and not (recorder.is_loopback(a.source) and (a.chat in (None, "none", "twitch")
                                                                        or recorder.is_loopback(a.chat))):
@@ -62,9 +71,9 @@ def build_job(a: argparse.Namespace) -> recorder.Job:
         else:
             job.chat_user_key = chat_mod.twitch_user_key(_salt())
         if a.chat == "twitch":
-            client_id, token = twitch.credentials()
-            job.chat_url = twitch.EVENTSUB_WS
-            job.chat_subscribe = twitch.subscriber(a.channel, client_id, token)
+            tokens = twitch.tokens_from_env()
+            job.chat_subscribe = twitch.subscriber(a.channel, tokens.client_id, tokens)
+            job.chat_hub = twitch_hub(tokens)
         else:
             job.chat_url = a.chat
     if a.youtube_chat:
@@ -111,11 +120,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     job = build_job(a)
     signal.signal(signal.SIGINT, lambda *_: job.stop.set())
+    if job.chat_hub is not None:
+        job.chat_hub.start()
     try:
         manifest, summary = recorder.record(job, led, a.as_of)
     except ledger_mod.RightsError as e:
         print(e, file=sys.stderr)
         return 2
+    finally:
+        if job.chat_hub is not None:
+            job.chat_hub.stop()
     print(json.dumps(summary, indent=2, default=str))
     print(f"{manifest['recording_id']}: {manifest['duration_ms'] / 1000:.1f} s, "
           f"{manifest['frame_count']} frames, chat {manifest['has_chat']}, feed {manifest['has_feed']}")

@@ -6,6 +6,12 @@ twitch.py) and writes one chat_capture line per message as it arrives. A
 session_reconnect moves to the new URL; a dropped connection reconnects and
 subscribes again.
 
+One connection can carry several channels. Twitch allows a user token only 3
+WebSocket connections with subscriptions, so a process recording more channels at
+once shares one connection through a ChatHub: each recording adds a ChatSink (its own
+chat file and pseudonymizer), and each message goes to the sink whose channel it came
+from.
+
 The local re-streamer speaks the same protocol without the subscription step, so the
 same code records it in the closed-loop test.
 
@@ -35,6 +41,7 @@ log = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 UserKey = Callable[[dict], str]
+Subscribe = Callable[[str], Awaitable[object]]
 
 
 def pseudonymizer(salt: bytes, platform: str) -> Callable[[str], str]:
@@ -60,22 +67,37 @@ def keep_login(event: dict) -> str:
     return login
 
 
-class EventSubChat:
-    def __init__(self, ws_url: str, out_path: Path, user_key: UserKey,
-                 subscribe: Callable[[str], Awaitable[None]] | None = None, reconnect_s: float = 2.0):
-        self.ws_url = ws_url
+def wait_quiet(source, quiet_s: float, max_s: float, min_s: float = 0.0) -> None:
+    """Keep listening for at least min_s, then until no chat has arrived on source (an
+    object with last_message_mono) for quiet_s seconds, at most max_s in all. Chat
+    about the last seconds of video can arrive after the last segment, so the stream
+    ending doesn't end the chat at once."""
+    start = time.monotonic()
+    end = start + max(max_s, min_s)
+    while time.monotonic() < end:
+        now = time.monotonic()
+        if now - start >= min_s and now - max(source.last_message_mono, 0) >= quiet_s:
+            return
+        time.sleep(0.05)
+
+
+class ChatSink:
+    """One recording's chat: its file, its user keys and how to subscribe to it."""
+
+    def __init__(self, out_path: Path, user_key: UserKey, subscribe: Subscribe | None = None):
         self.out_path = Path(out_path)
         self.user_key = user_key
         self.subscribe = subscribe
-        self.reconnect_s = reconnect_s
         self.count = 0
         self.skipped = 0
-        self.reconnects = 0
         self.last_message_mono = 0.0
-        self.welcomed = threading.Event()
+        self.broadcaster: str | None = None  # the channel's user ID, once subscribed
+        self.subscribed = threading.Event()
+        self.error: BaseException | None = None
         self._seen: set[str] = set()
+        self._fh = open(self.out_path, "ab")
 
-    def _line(self, msg: dict) -> dict | None:
+    def line(self, msg: dict) -> dict | None:
         meta, event = msg["metadata"], msg["payload"]["event"]
         if event["message_id"] in self._seen:
             return None
@@ -88,16 +110,107 @@ class EventSubChat:
         self._seen.add(line["msg_id"])
         return line
 
+    def take(self, msg: dict) -> None:
+        try:
+            line = self.line(msg)
+        except (KeyError, ValueError, schemas.SchemaError) as exc:
+            self.skipped += 1
+            log.warning("skipped a chat message: %s", exc)
+            return
+        if line is not None:
+            self._fh.write(canonical.dumps_line(line))
+            self._fh.flush()
+            self.count += 1
+            self.last_message_mono = time.monotonic()
+
+    def close(self) -> None:
+        if not self._fh.closed:
+            self._fh.close()
+
+
+class EventSubChat:
+    """One EventSub WebSocket connection, feeding one or more ChatSinks.
+
+    EventSubChat(url, out_path, user_key, subscribe) records a single channel, as
+    before: a subscription error then ends run(). EventSubChat(url) starts with no
+    sinks; add() and remove() them while it runs (ChatHub does this)."""
+
+    def __init__(self, ws_url: str, out_path: Path | None = None, user_key: UserKey | None = None,
+                 subscribe: Subscribe | None = None, reconnect_s: float = 2.0):
+        self.ws_url = ws_url
+        self.reconnect_s = reconnect_s
+        self.reconnects = 0
+        self.unrouted = 0
+        self.welcomed = threading.Event()
+        self.session_id: str | None = None
+        self.sinks: list[ChatSink] = []
+        self._single = out_path is not None
+        if out_path is not None:
+            self.sinks.append(ChatSink(out_path, user_key, subscribe))
+
+    # The single-channel view the recorder's summary and wait_quiet read.
+    @property
+    def count(self) -> int:
+        return sum(s.count for s in self.sinks)
+
+    @property
+    def skipped(self) -> int:
+        return sum(s.skipped for s in self.sinks)
+
+    @property
+    def last_message_mono(self) -> float:
+        return max((s.last_message_mono for s in self.sinks), default=0.0)
+
+    async def add(self, sink: ChatSink) -> None:
+        """Start routing chat to sink, subscribing it now if the connection is up, or
+        at the next welcome if it isn't."""
+        self.sinks.append(sink)
+        if self.session_id is not None:
+            await self._subscribe(sink, self.session_id)
+
+    async def remove(self, sink: ChatSink) -> None:
+        if sink in self.sinks:
+            self.sinks.remove(sink)
+        unsubscribe = getattr(sink.subscribe, "unsubscribe", None)
+        if unsubscribe is not None and self.session_id is not None:
+            try:
+                await unsubscribe()
+            except Exception as exc:  # the subscription ends with the connection anyway
+                log.warning("couldn't end a chat subscription: %s", exc)
+        sink.close()
+
+    async def _subscribe(self, sink: ChatSink, session_id: str) -> None:
+        try:
+            if sink.subscribe is not None:
+                broadcaster = await sink.subscribe(session_id)
+                if isinstance(broadcaster, str):
+                    sink.broadcaster = broadcaster
+            sink.error = None
+        except Exception as exc:
+            sink.error = exc
+            if self._single:
+                raise
+            log.error("chat subscription for %s failed: %s", sink.out_path.parent.name, exc)
+        finally:
+            sink.subscribed.set()
+
+    def _route(self, event: dict) -> list[ChatSink]:
+        if len(self.sinks) == 1 and self.sinks[0].broadcaster is None:
+            return self.sinks
+        channel = str(event.get("broadcaster_user_id", ""))
+        return [s for s in self.sinks if s.broadcaster == channel]
+
     async def run(self, stop: asyncio.Event) -> None:
         url = self.ws_url
-        with open(self.out_path, "ab") as fh:
+        try:
             async with aiohttp.ClientSession() as session:
                 while not stop.is_set():
                     try:
-                        url = await self._session(session, url, fh, stop)
+                        url = await self._session(session, url, stop)
                     except (TimeoutError, aiohttp.ClientError, ConnectionError) as exc:
                         log.warning("chat connection lost (%s); reconnecting", exc.__class__.__name__)
                         url = self.ws_url
+                    self.session_id = None
                     if url is None or stop.is_set():
                         return
                     self.reconnects += 1
@@ -105,8 +218,11 @@ class EventSubChat:
                         await asyncio.wait_for(stop.wait(), timeout=self.reconnect_s)
                     except TimeoutError:
                         pass
+        finally:
+            for sink in self.sinks:
+                sink.close()
 
-    async def _session(self, session: aiohttp.ClientSession, url: str, fh, stop: asyncio.Event) -> str | None:
+    async def _session(self, session: aiohttp.ClientSession, url: str, stop: asyncio.Event) -> str | None:
         """Read one connection. Returns the URL to connect to next, or None to stop."""
         async with session.ws_connect(url, heartbeat=None) as ws:
             stopper = asyncio.ensure_future(stop.wait())
@@ -125,36 +241,43 @@ class EventSubChat:
                     msg = json.loads(raw.data)
                     kind = msg.get("metadata", {}).get("message_type")
                     if kind == "session_welcome":
-                        self.last_message_mono = time.monotonic()
+                        now = time.monotonic()
+                        for sink in self.sinks:
+                            sink.last_message_mono = max(sink.last_message_mono, now)
+                        session_id = msg["payload"]["session"]["id"]
+                        # After a session_reconnect the subscriptions carry over; after a
+                        # fresh connection they have to be made again. A sink added while
+                        # the connection was moving is subscribed either way.
+                        fresh = url == self.ws_url
+                        self.session_id = session_id
                         self.welcomed.set()
-                        if self.subscribe is not None and url == self.ws_url:
-                            await self.subscribe(msg["payload"]["session"]["id"])
+                        for sink in list(self.sinks):
+                            if fresh or not sink.subscribed.is_set():
+                                await self._subscribe(sink, session_id)
                     elif kind == "session_reconnect":
                         return msg["payload"]["session"]["reconnect_url"]
                     elif kind == "revocation":
                         log.error("chat subscription revoked: %s", msg["payload"]["subscription"].get("status"))
-                        return None
+                        if self._single:
+                            return None
                     elif kind == "notification" and msg["metadata"].get("subscription_type") == "channel.chat.message":
-                        try:
-                            line = self._line(msg)
-                        except (KeyError, ValueError, schemas.SchemaError) as exc:
-                            self.skipped += 1
-                            log.warning("skipped a chat message: %s", exc)
-                            continue
-                        if line is not None:
-                            fh.write(canonical.dumps_line(line))
-                            fh.flush()
-                            self.count += 1
-                            self.last_message_mono = time.monotonic()
+                        event = msg.get("payload", {}).get("event") or {}
+                        sinks = self._route(event)
+                        if not sinks:
+                            self.unrouted += 1
+                        for sink in sinks:
+                            sink.take(msg)
             finally:
                 stopper.cancel()
 
 
 class ChatThread:
-    """Run an EventSubChat on its own event loop in a background thread."""
+    """Run an EventSubChat on its own event loop in a background thread, with any
+    extra coroutines (such as twitch.keep_valid) beside it until it stops."""
 
-    def __init__(self, chat: EventSubChat):
+    def __init__(self, chat: EventSubChat, extras: tuple[Callable[[asyncio.Event], Awaitable[None]], ...] = ()):
         self.chat = chat
+        self.extras = extras
         self.loop = asyncio.new_event_loop()
         self._stop: asyncio.Event | None = None
         self._thread = threading.Thread(target=self._main, daemon=True)
@@ -164,27 +287,30 @@ class ChatThread:
         asyncio.set_event_loop(self.loop)
         self._stop = asyncio.Event()
         try:
-            self.loop.run_until_complete(self.chat.run(self._stop))
+            self.loop.run_until_complete(self._run())
         except BaseException as exc:  # reported by stop()
             self.error = exc
         finally:
             self.loop.close()
 
+    async def _run(self) -> None:
+        extras = [asyncio.ensure_future(fn(self._stop)) for fn in self.extras]
+        try:
+            await self.chat.run(self._stop)
+        finally:
+            self._stop.set()
+            await asyncio.gather(*extras, return_exceptions=True)
+
     def start(self) -> ChatThread:
         self._thread.start()
         return self
 
+    def call(self, coro: Awaitable, timeout: float = 60.0):
+        """Run a coroutine on this thread's loop from another thread and wait for it."""
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
     def wait_quiet(self, quiet_s: float, max_s: float, min_s: float = 0.0) -> None:
-        """Keep listening for at least min_s, then until no chat has arrived for quiet_s
-        seconds (at most max_s in all). Chat about the last seconds of video can arrive
-        after the last segment, so the stream ending doesn't end the chat at once."""
-        start = time.monotonic()
-        end = start + max(max_s, min_s)
-        while time.monotonic() < end:
-            now = time.monotonic()
-            if now - start >= min_s and now - max(self.chat.last_message_mono, 0) >= quiet_s:
-                return
-            time.sleep(0.05)
+        wait_quiet(self.chat, quiet_s, max_s, min_s)
 
     def stop(self) -> None:
         if self._stop is not None and not self.loop.is_closed():
@@ -192,3 +318,52 @@ class ChatThread:
         self._thread.join(timeout=10)
         if self.error is not None:
             raise self.error
+
+
+class ChatHub:
+    """One shared EventSub connection for every recording in this process.
+
+        hub = ChatHub(twitch.EVENTSUB_WS, extras=(lambda stop: twitch.keep_valid(tokens, stop),)).start()
+        sink = hub.add(raw_dir / "chat_capture.jsonl", user_key, subscribe)
+        ...
+        hub.remove(sink)
+        hub.stop()
+    """
+
+    MAX_CHANNELS = 300  # Twitch's limit of subscriptions on one WebSocket connection
+
+    def __init__(self, ws_url: str, extras: tuple = (), reconnect_s: float = 2.0):
+        self.chat = EventSubChat(ws_url, reconnect_s=reconnect_s)
+        self.thread = ChatThread(self.chat, extras)
+
+    def start(self) -> ChatHub:
+        self.thread.start()
+        return self
+
+    def add(self, out_path: Path, user_key: UserKey, subscribe: Subscribe | None, timeout: float = 30.0) -> ChatSink:
+        if self.thread.error is not None:
+            raise RuntimeError(f"the chat connection has stopped: {self.thread.error}")
+        if len(self.chat.sinks) >= self.MAX_CHANNELS:
+            raise RuntimeError(f"one chat connection holds at most {self.MAX_CHANNELS} channels")
+        sink = ChatSink(out_path, user_key, subscribe)
+        self.thread.call(self.chat.add(sink), timeout)
+        if not sink.subscribed.wait(timeout):
+            self.thread.call(self.chat.remove(sink), timeout)
+            raise RuntimeError("chat never connected")
+        if sink.error is not None:
+            self.thread.call(self.chat.remove(sink), timeout)
+            raise sink.error
+        return sink
+
+    def remove(self, sink: ChatSink, timeout: float = 30.0) -> None:
+        if self.thread.loop.is_closed():
+            sink.close()
+            return
+        self.thread.call(self.chat.remove(sink), timeout)
+
+    @property
+    def reconnects(self) -> int:
+        return self.chat.reconnects
+
+    def stop(self) -> None:
+        self.thread.stop()

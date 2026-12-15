@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ..corpus import ledger as ledger_mod
 from .assemble import assemble
-from .chat import ChatThread, EventSubChat, UserKey
+from .chat import ChatHub, ChatThread, EventSubChat, UserKey, wait_quiet
 from .feed import FeedReceiver
 from .hls import HlsRecorder
 
@@ -54,6 +54,7 @@ class Job:
     chat_url: str | None = None  # EventSub WebSocket URL
     chat_user_key: UserKey | None = None
     chat_subscribe: object = None  # async fn(session_id), for Twitch
+    chat_hub: ChatHub | None = None  # a shared connection to read chat through, in place of chat_url
     feed: bool = False  # run a feed receiver
     feed_port: int = 0
     max_media_ms: int | None = None
@@ -80,7 +81,7 @@ def record(job: Job, ledger: ledger_mod.Ledger, as_of: date | str) -> tuple[dict
     if out_dir.exists() or raw_dir.exists():
         raise FileExistsError(f"{out_dir} or {raw_dir} already exists")
     raw_dir.mkdir(parents=True)
-    chat_thread = feed_rx = None
+    chat_thread = feed_rx = sink = None
     source, chat_url = job.source, job.chat_url
     try:
         if job.feed:
@@ -90,7 +91,9 @@ def record(job: Job, ledger: ledger_mod.Ledger, as_of: date | str) -> tuple[dict
             source, chat_url = changes.get("source", source), changes.get("chat_url", chat_url)
         hls = HlsRecorder(resolve(source), raw_dir, poll_s=job.poll_s, give_up_s=job.give_up_s,
                           max_media_ms=job.max_media_ms, stop=job.stop)
-        if chat_url:
+        if job.chat_hub is not None:
+            sink = job.chat_hub.add(raw_dir / "chat_capture.jsonl", job.chat_user_key, job.chat_subscribe)
+        elif chat_url:
             chat = EventSubChat(chat_url, raw_dir / "chat_capture.jsonl", job.chat_user_key, job.chat_subscribe)
             chat_thread = ChatThread(chat).start()
             if not chat.welcomed.wait(timeout=30):
@@ -98,15 +101,22 @@ def record(job: Job, ledger: ledger_mod.Ledger, as_of: date | str) -> tuple[dict
         hls.run()
         if chat_thread is not None:
             chat_thread.wait_quiet(job.chat_quiet_s, job.chat_grace_s, job.chat_tail_s)
+        elif sink is not None:
+            wait_quiet(sink, job.chat_quiet_s, job.chat_grace_s, job.chat_tail_s)
     finally:
         if chat_thread is not None:
             chat_thread.stop()
+        if sink is not None:
+            job.chat_hub.remove(sink)
         if feed_rx is not None:
             feed_rx.__exit__(None, None, None)
     summary = {"capture": vars(hls.summary)}
     if chat_thread is not None:
         summary["chat_capture"] = {"messages": chat_thread.chat.count, "skipped": chat_thread.chat.skipped,
                                    "reconnects": chat_thread.chat.reconnects}
+    elif sink is not None:
+        summary["chat_capture"] = {"messages": sink.count, "skipped": sink.skipped,
+                                   "reconnects": job.chat_hub.reconnects, "shared_connection": True}
     if job.after_capture is not None:
         job.after_capture(raw_dir)
     manifest, built = assemble(raw_dir, out_dir, recording_id=job.recording_id, category=job.category,
