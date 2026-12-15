@@ -1,0 +1,30 @@
+[
+  {
+    "record": {
+      "schema_version": 1,
+      "match_id": "m_0001",
+      "final_score": {
+        "home": 2,
+        "away": 1
+      },
+      "covers_whole_match": true,
+      "source": "website",
+      "source_ref": null
+    },
+    "expect": "$.source"
+  },
+  {
+    "record": {
+      "schema_version": 1,
+      "match_id": "m_0001",
+      "final_score": {
+        "home": -1,
+        "away": 0
+      },
+      "covers_whole_match": true,
+      "source": "match_report",
+      "source_ref": "REPORT-0001"
+    },
+    "expect": "$.final_score.home"
+  }
+]

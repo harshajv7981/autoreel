@@ -48,6 +48,7 @@ jobs:
           path: |
             gate-out/gate.md
             gate-out/gate.json
+            gate-out/8_corpus_and_labels.md
             gate-out/**/report.md
             gate-out/**/report.json
             gate-out/**/check.md

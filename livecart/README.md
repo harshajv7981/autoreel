@@ -7,7 +7,7 @@ This folder starts with **P0, the replay bench**: recorded streams, ground-truth
 a re-streamer that plays recordings back as live HLS, and a harness that proves the same
 input gives a byte-identical event log. Every later phase is measured on it.
 
-## What's here (P0 milestones 1 to 5)
+## What's here (P0 milestones 1 to 6)
 
 ```
 livecart/
@@ -29,10 +29,12 @@ livecart/
     harness/report.py      report.json and report.md for one run
     harness/check.py       determinism checker: N runs, first differing line and frame
     harness/gate.py        the P0 gate, end to end, on given or synthetic recordings
+    labels/                validators, double-label agreement, splits, coverage, CVAT converter, SKU page
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
 
-Still to come: the label tools (milestone 6).
+All six P0 milestones are in. What's left for the gate is the real corpus: recording
+about 300 hours under the rights ledger and labeling it with the tools below.
 
 ## Rules every file follows
 
@@ -65,6 +67,8 @@ Still to come: the label tools (milestone 6).
 | `capture_entry` | one line of the recorder's raw segment log |
 | `chat_capture` | one chat message as the recorder received it, before alignment |
 | `corpus_manifest` | `corpus.json`: every recording in the corpus and its rights |
+| `match_result` | a match's final score, to check its labeled goals against |
+| `label_splits` | `splits.json`: which streamer or match goes to fit, calibrate or held out |
 
 Shared types (ids, media time, boxes, scores) are in `schemas/defs.schema.json`.
 
@@ -335,7 +339,7 @@ python -m livecart.bench.harness.gate --synthetic --out /tmp/gate
 
 Runs every P0 gate check that doesn't need the real corpus and writes `gate.json` and
 `gate.md`. `--synthetic` first generates a 40 s sports and a 40 s gear recording; pass
-recording folders and `--labels` instead to gate real ones. CI runs it on every PR.
+recording folders, `--labels` and `--ledger` instead to gate real ones. CI runs it on every PR.
 
 | Check | Passes when |
 | --- | --- |
@@ -345,9 +349,59 @@ recording folders and `--labels` instead to gate real ones. CI runs it on every 
 | Decoding | each recording's decoded frame MD5s match the list written at packaging |
 | Drift | the checker catches an injected wall-clock field at the first event line |
 | Multi-stream | 16 copies at 1x all arrive complete, on time and never more than 3 segments behind |
-| Corpus and labels | not checked yet: needs the label tools (milestone 6) |
+| Corpus and labels | every recording passes its hash and rights checks and every label its validators; on a real corpus also double labels agree, the splits are frozen and the coverage targets are met (synthetic: validity only) |
 
 On a 4-core machine the synthetic gate takes about 2 minutes.
+
+## Labels
+
+```
+python -m livecart.bench.labels cvat import EXPORT.xml REC_DIR --labels DIR --annotator NAME
+python -m livecart.bench.labels attach REC_DIR ... --labels DIR
+python -m livecart.bench.labels validate REC_DIR ... --labels DIR
+python -m livecart.bench.labels agreement --labels DIR
+python -m livecart.bench.labels splits make CORPUS_DIR --labels DIR --seed N --freeze
+python -m livecart.bench.labels check CORPUS_DIR --labels DIR --ledger RIGHTS.json
+```
+
+A label set is one folder, kept with the corpus in private storage, never in this repo:
+`catalog.jsonl` (the SKUs labelers attach), `products.jsonl`, `goals.jsonl`, optional
+`match_results.jsonl` (final scores), `second/` (the second labeler's pass over about
+10% of items), `splits.json` and `held_out.lock`. Every line is read through its schema,
+so a bad one is reported with its file and line number.
+
+- **Boxes in CVAT.** Labelers draw tracks in a self-hosted CVAT (the footage never leaves
+  our machines), one track per item with the product class as its label, and export
+  "CVAT for video 1.1". `cvat import` turns each track into appearances (a track that
+  leaves the frame and comes back becomes two), keeps the labeler's keyframes plus
+  enough in-between boxes that none are more than a second apart, and converts frames to
+  media time with the recording's frame rate. Importing again replaces that recording's
+  appearances. `cvat export` writes labels back out as CVAT tracks, for pre-labels.
+- **SKUs on a local page.** `attach` serves a page on 127.0.0.1 only that lists every
+  appearance, those without a SKU first, with a crop of its middle keyframe and the
+  catalog's SKUs of the same class. Saving rewrites `products.jsonl` and logs the change
+  in `attach_log.jsonl`. When the exact SKU isn't known, the labeler gives brand and model.
+- **Validators.** Products: a known recording, keyframes in order that open and close the
+  span, boxes inside the frame, a keyframe at least once a second while the box moves,
+  a class that fits the recording, and a SKU that exists with the same class. Goals: a
+  known sports recording and match, times inside it, the score bug changing after the
+  ball crosses, a score that goes up by one for a goal that stood and stays put for a
+  disallowed goal or near miss, scores that run on from goal to goal, and a last score
+  equal to the final where the result is known.
+- **Double labels.** Items marked `double_labeled` are labeled again in `second/`.
+  Agreement passes when at least 10% of items are double-labeled, boxes overlap by IoU
+  0.5 or more on 95% of keyframes, and the SKU (or brand and model) matches on 95%.
+- **Splits.** By streamer for shopping streams and by match for sports, never inside a
+  stream: 60% fit, 20% calibrate, 20% held out by hours, in an order fixed by the seed.
+  `--freeze` writes the hash of the held-out list to `held_out.lock`; from then on
+  `verify` fails if it changes, and `make --extend` puts new streamers and matches in fit
+  and calibrate only.
+- **Coverage.** About 300 h (about 120 h of shopping streams and 110 matches), 3,000
+  appearances, 300 goals and at least 150 appearances in each of the 12 classes.
+
+`check` runs all of it against the corpus and the rights ledger; it is the gate's
+"Corpus and labels" row. GroundingDINO pre-labels are not wired in: they need a GPU and
+are optional in the plan.
 
 ## Running the tests
 

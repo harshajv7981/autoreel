@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-written in the shape CVAT 2.x writes "CVAT for video 1.1" exports, for
+     test_labels.py. Track 0 leaves the frame and comes back (two appearances) and its
+     first box starts left of the frame (clamped, truncated). Track 1 has keyframes two
+     seconds apart (the converter keeps in-between boxes). Track 2 is occluded and
+     blurred. -->
+<annotations>
+  <version>1.1</version>
+  <meta>
+    <task>
+      <id>7</id>
+      <name>cvat_fixture</name>
+      <size>250</size>
+      <mode>interpolation</mode>
+      <start_frame>0</start_frame>
+      <stop_frame>249</stop_frame>
+      <original_size><width>640</width><height>360</height></original_size>
+    </task>
+  </meta>
+  <track id="0" label="headset" source="manual">
+    <box frame="0" outside="0" occluded="0" keyframe="1" xtl="-4.30" ytl="20.00" xbr="96.00" ybr="120.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">close</attribute>
+    </box>
+    <box frame="1" outside="0" occluded="0" keyframe="0" xtl="0.70" ytl="20.00" xbr="101.00" ybr="120.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">close</attribute>
+    </box>
+    <box frame="2" outside="0" occluded="0" keyframe="1" xtl="5.70" ytl="20.00" xbr="106.00" ybr="120.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">close</attribute>
+    </box>
+    <box frame="3" outside="1" occluded="0" keyframe="1" xtl="5.70" ytl="20.00" xbr="106.00" ybr="120.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">close</attribute>
+    </box>
+    <box frame="30" outside="0" occluded="0" keyframe="1" xtl="300.00" ytl="100.00" xbr="400.00" ybr="200.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">medium</attribute>
+    </box>
+    <box frame="31" outside="0" occluded="0" keyframe="1" xtl="300.00" ytl="100.00" xbr="400.00" ybr="200.00" z_order="0">
+      <attribute name="sku">lbl_sku_fixture_headset_black</attribute>
+      <attribute name="brand"></attribute>
+      <attribute name="model"></attribute>
+      <attribute name="shot_type">medium</attribute>
+    </box>
+  </track>
+  <track id="1" label="gaming_mouse" source="manual">
+    <box frame="0" outside="0" occluded="0" keyframe="1" xtl="200.00" ytl="200.00" xbr="260.00" ybr="240.00" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">M1</attribute>
+      <attribute name="shot_type">wide</attribute>
+    </box>
+    <box frame="25" outside="0" occluded="0" keyframe="0" xtl="225.00" ytl="200.00" xbr="285.00" ybr="240.00" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">M1</attribute>
+      <attribute name="shot_type">wide</attribute>
+    </box>
+    <box frame="50" outside="0" occluded="0" keyframe="0" xtl="250.00" ytl="200.00" xbr="310.00" ybr="240.00" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">M1</attribute>
+      <attribute name="shot_type">wide</attribute>
+    </box>
+    <box frame="60" outside="0" occluded="0" keyframe="1" xtl="260.00" ytl="200.00" xbr="320.00" ybr="240.00" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">M1</attribute>
+      <attribute name="shot_type">wide</attribute>
+    </box>
+  </track>
+  <track id="2" label="microphone" source="manual">
+    <box frame="100" outside="0" occluded="1" keyframe="1" xtl="500.40" ytl="10.60" xbr="560.40" ybr="90.60" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">Mic 2</attribute>
+      <attribute name="shot_type">medium</attribute>
+      <attribute name="blurred">true</attribute>
+      <attribute name="truncated">false</attribute>
+    </box>
+    <box frame="110" outside="0" occluded="1" keyframe="1" xtl="500.40" ytl="10.60" xbr="560.40" ybr="90.60" z_order="0">
+      <attribute name="sku"></attribute>
+      <attribute name="brand">Acme</attribute>
+      <attribute name="model">Mic 2</attribute>
+      <attribute name="shot_type">medium</attribute>
+      <attribute name="blurred">true</attribute>
+      <attribute name="truncated">false</attribute>
+    </box>
+  </track>
+</annotations>

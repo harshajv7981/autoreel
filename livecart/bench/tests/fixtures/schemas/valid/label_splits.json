@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "seed": 7,
+  "corpus_sha256": "abababababababababababababababababababababababababababababababab",
+  "shares_pct": {
+    "fit": 60,
+    "calibrate": 20,
+    "held_out": 20
+  },
+  "groups": [
+    {
+      "group": "channel:example_channel",
+      "category": "gear",
+      "split": "fit",
+      "duration_ms": 3600000,
+      "recordings": [
+        "gear_0001"
+      ]
+    },
+    {
+      "group": "match:m_0001",
+      "category": "sports",
+      "split": "held_out",
+      "duration_ms": 5400000,
+      "recordings": [
+        "match_0001"
+      ]
+    }
+  ],
+  "held_out_sha256": "abababababababababababababababababababababababababababababababab"
+}
