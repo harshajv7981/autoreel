@@ -4,5 +4,6 @@
   "dhash": "0f1e2d3c4b5a6978",
   "cut": true,
   "shot": 1,
-  "epoch": 0
+  "epoch": 0,
+  "held": false
 }

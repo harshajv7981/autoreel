@@ -65,6 +65,10 @@ class EventStore:
         row = self.db.execute("SELECT state FROM events WHERE id = ?", (event_id,)).fetchone()
         return row[0] if row else None
 
+    def has_open_candidate(self, kind: str = "product") -> bool:
+        return self.db.execute("SELECT 1 FROM events WHERE state = 'CANDIDATE' AND kind = ? LIMIT 1",
+                               (kind,)).fetchone() is not None
+
     def due_expiries(self, up_to_ms: int | None, ttl_ms: int) -> list[tuple[int, str]]:
         """(deadline, id) of candidates whose TTL has run out by up_to_ms (all if None)."""
         q = "SELECT created_ms + ?, id FROM events WHERE state = 'CANDIDATE'"

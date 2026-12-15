@@ -11,6 +11,11 @@ DEFAULT_CONFIG: dict = {
     "schema_version": 1,
     "sample_fps": {"gear": 4, "sports": 8},  # 3.3
     "dhash_max_hamming": 6,  # 3.3: keep a frame when the distance is over this
+    # P1: while a product candidate is open, keep a sampled frame whenever at least this
+    # many ms have passed since the last kept one, even if dHash calls it a duplicate,
+    # so a still product can collect its votes before the TTL. 0 keeps every sampled
+    # frame while a candidate is open; -1 turns the hold off (P0 behaviour).
+    "dedup_hold_ms": 0,
     "cut_min_delta": 3,  # luma levels a pixel must change by to count toward a cut
     "cut_min_fraction_ppm": 500_000,  # share of the 64x64 pixels that must change
     "min_box_short_side_px": 96,  # 3.4 qualification
@@ -39,6 +44,8 @@ def _merge(base: dict, override: dict, path: str = "") -> dict:
 
 def make_config(override: dict | None = None) -> dict:
     cfg = _merge(DEFAULT_CONFIG, override or {})
+    if cfg["dedup_hold_ms"] < -1:
+        raise ValueError("dedup_hold_ms must be -1 (off), 0 or more")
     if cfg["oracle"]["storm"] < 1:
         raise ValueError("oracle.storm must be at least 1")
     canonical.dumps(cfg)  # integers only

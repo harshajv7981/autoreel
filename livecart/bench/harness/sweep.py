@@ -1,0 +1,192 @@
+"""Config sweep: run the reference pipeline once per named config on the same
+recordings and compare what each costs and finds.
+
+    python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
+    python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --preset dedup --out DIR
+    python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
+
+Every config is a partial override of refpipe's defaults (refpipe/config.py), like
+--config for the pipeline itself. For each one it reports, per stream and in total:
+sampled and kept frames (what the detector would run on), frames kept only by the
+hold, product events resolved and expired, product recall and precision, goals found,
+and the media time from a product event's first crop to RESOLVED.
+
+It writes sweep.json and sweep.md, plus each run's own folder. Runs read from disk,
+so the numbers are exact and repeatable; this is for choosing settings, not for
+timing.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from ..common import canonical, ids
+from . import report as R
+from .refpipe import pipeline as P
+from .refpipe.config import make_config
+
+PRESETS: dict[str, dict[str, dict]] = {
+    # P1 question: dedup drops still frames, so still products expire before their vote
+    "dedup": {
+        "p0_no_hold": {"dedup_hold_ms": -1},
+        "hold_0": {"dedup_hold_ms": 0},
+        "hold_500": {"dedup_hold_ms": 500},
+        "ttl_6s_no_hold": {"dedup_hold_ms": -1, "candidate_ttl_ms": 6000},
+        "no_dedup": {"dhash_max_hamming": -1, "dedup_hold_ms": -1},
+    },
+}
+
+SYNTH_DEFAULTS = {"min_box_short_side_px": 48}  # synthetic boxes can be as small as 60 px
+
+
+def _pct(values: list[int], q: int) -> int | None:
+    """Nearest-rank percentile of integers (q in 0..100), None for no values."""
+    if not values:
+        return None
+    v = sorted(values)
+    return v[max(0, -(-q * len(v) // 100) - 1)]
+
+
+def resolve_times(transitions: list[dict]) -> list[int]:
+    """Media ms from each product event's creation to RESOLVED."""
+    created, out = {}, []
+    for t in transitions:
+        if t["kind"] != "product":
+            continue
+        if t["from"] is None:
+            created[t["event_id"]] = t["media_ms"]
+        elif t["to"] == "RESOLVED":
+            out.append(t["media_ms"] - created[t["event_id"]])
+    return out
+
+
+def measure(run_dir: Path, labels_dir: Path) -> dict:
+    head, *transitions = canonical.read_jsonl(run_dir / "events.jsonl")
+    summary = json.loads((run_dir / "summary.json").read_bytes())
+    products, goals = R._load_labels(labels_dir, set(head["streams"]))
+    final: dict[str, str] = {}
+    for t in transitions:
+        if t["kind"] == "product":
+            final[t["event_id"]] = t["to"]
+    times = resolve_times(transitions)
+    sc = R.score_products(transitions, products, ids.BUCKET_MS)["total"]
+    g = R.score_goals(transitions, goals)
+    return {
+        "sampled_frames": sum(s.get("sampled_frames", 0) for s in summary.values()),
+        "kept_frames": sum(s.get("kept_frames", 0) for s in summary.values()),
+        "held_frames": sum(s.get("held_frames", 0) for s in summary.values()),
+        "product_events": len(final),
+        "resolved": sum(v == "RESOLVED" for v in final.values()),
+        "expired": sum(v == "EXPIRED" for v in final.values()),
+        "recall": sc["recall"], "precision": sc["precision"],
+        "goals_found": g["found"], "goals": g["goals"], "false_goals": g["false_goals"],
+        "resolve_ms_p50": _pct(times, 50), "resolve_ms_max": max(times) if times else None,
+        "events_sha256": canonical.sha256_file(run_dir / "events.jsonl"),
+    }
+
+
+def run_sweep(recordings: list[Path], labels: Path, out: Path, configs: dict[str, dict],
+              base: dict | None = None, version: str = "0" * 40) -> dict:
+    """Run every config on every recording (one run per config, all streams in it)."""
+    out = Path(out)
+    rows = {}
+    for name, override in configs.items():
+        cfg = make_config({**(base or {}), **override})
+        run_dir = out / name
+        P.run([P.StreamInput(r, labels) for r in recordings], run_dir, cfg, version)
+        per_stream = {}
+        for rec in recordings:
+            rid = json.loads((Path(rec) / "manifest.json").read_bytes())["recording_id"]
+            # score each stream on its own events: re-run the scorer on a filtered log
+            per_stream[rid] = _measure_stream(run_dir, labels, rid)
+        rows[name] = {"override": override, "total": measure(run_dir, labels), "streams": per_stream}
+    result = {"recordings": [json.loads((Path(r) / "manifest.json").read_bytes())["recording_id"]
+                             for r in recordings], "base": base or {}, "configs": rows}
+    # not hashed, so it may hold floats (recall, precision)
+    (out / "sweep.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (out / "sweep.md").write_text(render_md(result), encoding="utf-8")
+    return result
+
+
+def _measure_stream(run_dir: Path, labels: Path, rid: str) -> dict:
+    head, *transitions = canonical.read_jsonl(run_dir / "events.jsonl")
+    sub = run_dir / "by_stream" / rid
+    sub.mkdir(parents=True, exist_ok=True)
+    canonical.write_jsonl(sub / "events.jsonl", [{**head, "streams": [rid]},
+                                                 *[t for t in transitions if t["stream"] == rid]])
+    summary = json.loads((run_dir / "summary.json").read_bytes())
+    canonical.write_json(sub / "summary.json", {rid: summary[rid]})
+    m = measure(sub, labels)
+    m.pop("events_sha256")
+    return m
+
+
+def _fmt(v) -> str:
+    if v is None:
+        return "n/a"
+    return f"{v:.3f}" if isinstance(v, float) else str(v)
+
+
+COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("resolved", "Resolved"), ("expired", "Expired"),
+           ("recall", "Recall"), ("precision", "Precision"), ("resolve_ms_p50", "First crop to RESOLVED p50 ms"),
+           ("resolve_ms_max", "max ms")]
+
+
+def render_md(result: dict) -> str:
+    lines = ["# Config sweep", "", f"Recordings: {', '.join(result['recordings'])}",
+             f"Base override: `{canonical.dumps(result['base']).decode()}`", "",
+             "| Config | Sampled | " + " | ".join(c[1] for c in COLUMNS) + " |",
+             "| --- | --- | " + " | ".join("---" for _ in COLUMNS) + " |"]
+    for name, row in result["configs"].items():
+        t = row["total"]
+        lines.append(f"| {name} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in COLUMNS) + " |")
+    lines += ["", "Kept frames are the ones the detector would run on. Held frames were kept only because a "
+              "product candidate was open. Recall and precision are per SKU per 10-minute bucket, as in report.md.", ""]
+    for name, row in result["configs"].items():
+        lines += [f"## {name}", "", f"Override: `{canonical.dumps(row['override']).decode()}`", "",
+                  "| Stream | Sampled | " + " | ".join(c[1] for c in COLUMNS) + " |",
+                  "| --- | --- | " + " | ".join("---" for _ in COLUMNS) + " |"]
+        for rid, t in row["streams"].items():
+            lines.append(f"| {rid} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in COLUMNS) + " |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m livecart.bench.harness.sweep",
+                                 description="Run the reference pipeline once per config and compare the results.")
+    ap.add_argument("recordings", type=Path, nargs="*")
+    ap.add_argument("--labels", type=Path)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--preset", choices=sorted(PRESETS), help="a named set of configs")
+    ap.add_argument("--config", action="append", default=[], metavar="NAME=FILE",
+                    help="a named config override (JSON file); repeatable")
+    ap.add_argument("--base", type=Path, help="JSON override applied under every config")
+    ap.add_argument("--synthetic", action="store_true", help="generate a sports and a gear recording first")
+    ap.add_argument("--seconds", type=int, default=120, help="length of each synthetic recording")
+    a = ap.parse_args(argv)
+    configs: dict[str, dict] = dict(PRESETS[a.preset]) if a.preset else {}
+    for item in a.config:
+        name, _, path = item.partition("=")
+        if not name or not path:
+            ap.error(f"--config takes NAME=FILE, got {item!r}")
+        configs[name] = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not configs:
+        ap.error("give --preset or at least one --config")
+    base = json.loads(a.base.read_text(encoding="utf-8")) if a.base else None
+    if a.synthetic:
+        from .gate import make_synthetic
+        recs, labels, _ledger = make_synthetic(a.out / "synthetic", a.seconds)
+        base = {**SYNTH_DEFAULTS, **(base or {})}
+    else:
+        if not a.recordings or not a.labels:
+            ap.error("give recordings and --labels, or --synthetic")
+        recs, labels = a.recordings, a.labels
+    run_sweep(recs, labels, a.out, configs, base)
+    print((a.out / "sweep.md").read_text(encoding="utf-8").split("\n\n## ")[0])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

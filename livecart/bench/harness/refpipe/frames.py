@@ -5,6 +5,12 @@ flags, so the same segment bytes give the same pixels on any machine. Frames are
 sampled by presentation time at the category's rate, a simple luma-difference cut
 detector stands in for TransNetV2, and a frame is kept after a cut or when its
 dHash64 is more than 6 bits from the last kept frame's.
+
+Dedup alone starves the vote: a product that sits still makes no new dHash, so it
+rarely gets 3 crops before its 3 s TTL runs out. So while the pipeline has a product
+candidate open it asks for a hold, and the sampler then also keeps a duplicate frame
+once enough media time has passed since the last kept one (`dedup_hold_ms`). Dedup
+still saves the detector's work whenever nothing is waiting on a vote.
 """
 from __future__ import annotations
 
@@ -86,6 +92,7 @@ class Sampled:
     cut: bool
     shot: int  # increments at every detected cut
     keep: bool
+    held: bool  # kept only because a candidate was open (dHash called it a duplicate)
 
 
 class Sampler:
@@ -99,15 +106,23 @@ class Sampler:
         self.cut_ppm = cut_min_fraction_ppm
         self.prev_luma: np.ndarray | None = None
         self.last_kept: int | None = None
+        self.last_kept_ms: int | None = None
         self.shot = 0
 
     def reset_after_gap(self) -> None:
         """After a missing or skipped segment the previous frame isn't comparable."""
         self.prev_luma = None
         self.last_kept = None
+        self.last_kept_ms = None
 
-    def feed(self, media_ms: int, luma: np.ndarray) -> Sampled | None:
-        if media_ms < self.k * self.period:
+    def due(self, media_ms: int) -> bool:
+        """True if feeding a frame at media_ms would sample it."""
+        return media_ms >= self.k * self.period
+
+    def feed(self, media_ms: int, luma: np.ndarray, hold_ms: int | None = None) -> Sampled | None:
+        """hold_ms: a product candidate is open, so also keep a duplicate frame when at
+        least this many ms have passed since the last kept frame (None: no hold)."""
+        if not self.due(media_ms):
             return None
         # take this frame for the earliest sample time it satisfies, and skip sample
         # times that fell in a gap
@@ -117,7 +132,9 @@ class Sampler:
         if cut:
             self.shot += 1
         keep = self.last_kept is None or cut or hamming(dh, self.last_kept) > self.max_hamming
-        if keep:
-            self.last_kept = dh
+        held = (not keep and hold_ms is not None and hold_ms >= 0 and self.last_kept_ms is not None
+                and media_ms - self.last_kept_ms >= hold_ms)
+        if keep or held:
+            self.last_kept, self.last_kept_ms = dh, media_ms
         self.prev_luma = luma
-        return Sampled(media_ms, luma, dh, cut, self.shot, keep)
+        return Sampled(media_ms, luma, dh, cut, self.shot, keep or held, held)
