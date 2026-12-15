@@ -202,12 +202,28 @@ python -m livecart.bench.replay.record https://www.twitch.tv/somechannel /corpus
   after a gap gets a discontinuity.
 - **Chat.** Twitch chat comes over EventSub (`channel.chat.message` on a WebSocket),
   subscribed through Helix with the client ID and user token from the environment (scope
-  `user:read:chat`); they are never written down. Each message keeps the time Twitch
+  `user:read:chat`); they are never logged or put in the corpus. Each message keeps the time Twitch
   stamped and the time it arrived, and is aligned to the video by program-date-time.
   YouTube chat comes from a yt-dlp download (`--youtube-chat chat.live_chat.json`),
   converted after the capture. Chat users are kept only as a pseudonymous key, an HMAC of
   the platform user ID under `LIVECART_USER_SALT`; names and platform IDs are never
   stored. `--keep-user-keys` keeps logins instead and only works for a loopback source.
+- **Twitch tokens.** User tokens expire. With `TWITCH_REFRESH_TOKEN` (and
+  `TWITCH_CLIENT_SECRET` for a Confidential app) the recorder gets a new access token when
+  Helix answers 401, and checks the token at Twitch's `/oauth2/validate` on start and
+  every hour, as Twitch asks. Twitch may issue a new refresh token with each refresh, so
+  set `TWITCH_TOKEN_FILE` to a private path outside the corpus and the repo to keep the
+  newest pair across restarts (written readable by its owner only); without it the new
+  pair lives in memory only.
+- **Several channels at once.** One Twitch user token can hold only 3 WebSocket
+  connections with subscriptions, so one recorder per channel stops at 3 channels with
+  chat. `python -m livecart.bench.replay.record.many recordings.json --ledger rights.jsonl`
+  runs every recording in one process and carries all their chat on one connection (up
+  to 300 channels), each message going to its own channel's folder. The JSON is a list
+  of recordings with the single recorder's options as keys (`source`, `out_dir`,
+  `recording_id`, `category`, `rights_id`, `channel`, and optionally `duration_s`,
+  `match_id`, `source_kind`, `poll_s`, `keep_raw`). Every rights record is checked
+  before anything connects.
 - **Feed.** `--feed` runs a receiver on `POST /feed`. Messages already in the
   `feed_message` shape go into `feed.jsonl`; a licensed feed's own format needs an
   adapter, and until then its messages stay in the capture and are counted as unconverted.

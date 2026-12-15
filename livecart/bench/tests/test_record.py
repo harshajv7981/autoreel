@@ -5,6 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
+import aiohttp
 import pytest
 from aiohttp import web
 
@@ -292,3 +293,236 @@ def test_chat_keeps_listening_after_the_video_ends():
     t0 = time.monotonic()
     thread.wait_quiet(0.05, 2.0, min_s=0.3)
     assert 0.3 <= time.monotonic() - t0 < 1.0
+
+
+async def _start(app: web.Application) -> tuple[web.AppRunner, str]:
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    return runner, f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+
+
+def _token_stand_in(seen: dict, refresh_status: int = 200) -> web.Application:
+    """Helix and the OAuth endpoints, accepting only the token "fresh"."""
+
+    def authed(request) -> bool:
+        return request.headers.get("Authorization") in ("Bearer fresh", "OAuth fresh")
+
+    async def users(request):
+        seen.setdefault("auth", []).append(request.headers.get("Authorization"))
+        if not authed(request):
+            return web.json_response({"status": 401, "message": "Invalid OAuth token"}, status=401)
+        return web.json_response({"data": [{"id": "111" if request.query.get("login") else "222"}]})
+
+    async def subscriptions(request):
+        if not authed(request):
+            return web.json_response({"message": "Invalid OAuth token"}, status=401)
+        return web.json_response({"data": [{"id": "sub-1"}]}, status=202)
+
+    async def delete(request):
+        seen["deleted"] = request.query.get("id")
+        return web.Response(status=204)
+
+    async def token(request):
+        seen.setdefault("refresh_forms", []).append(dict(await request.post()))
+        if refresh_status != 200:
+            return web.json_response({"status": 400, "message": "Invalid refresh token"}, status=refresh_status)
+        return web.json_response({"access_token": "fresh", "refresh_token": "r2", "expires_in": 14000,
+                                  "scope": ["user:read:chat"], "token_type": "bearer"})
+
+    async def validate(request):
+        if not authed(request):
+            return web.json_response({"status": 401, "message": "invalid access token"}, status=401)
+        return web.json_response({"client_id": "cid", "login": "bot", "user_id": "222",
+                                  "scopes": ["user:read:chat"], "expires_in": 14000})
+
+    app = web.Application()
+    app.router.add_get("/helix/users", users)
+    app.router.add_post("/helix/eventsub/subscriptions", subscriptions)
+    app.router.add_delete("/helix/eventsub/subscriptions", delete)
+    app.router.add_post("/oauth2/token", token)
+    app.router.add_get("/oauth2/validate", validate)
+    return app
+
+
+def test_twitch_token_refreshes_on_401_and_keeps_the_new_pair(tmp_path):
+    seen = {}
+    token_file = tmp_path / "twitch_tokens.json"
+
+    async def scenario():
+        runner, root = await _start(_token_stand_in(seen))
+        try:
+            tokens = twitch.Tokens("cid", "expired", "r1", "secret", token_file, id_base=f"{root}/oauth2")
+            subscribe = twitch.subscriber("SomeChannel", "cid", tokens, f"{root}/helix")
+            assert await subscribe("session-1") == "111"
+            await subscribe.unsubscribe()
+            return tokens
+        finally:
+            await runner.cleanup()
+
+    tokens = asyncio.run(scenario())
+    assert tokens.refreshes == 1 and tokens.access_token == "fresh" and tokens.refresh_token == "r2"
+    assert seen["refresh_forms"] == [{"grant_type": "refresh_token", "refresh_token": "r1", "client_id": "cid",
+                                      "client_secret": "secret"}]
+    assert seen["auth"][0] == "Bearer expired" and seen["deleted"] == "sub-1"
+    assert json.loads(token_file.read_text()) == {"access_token": "fresh", "refresh_token": "r2"}
+    assert token_file.stat().st_mode & 0o777 == 0o600
+    assert "fresh" not in repr(tokens) and "r2" not in repr(tokens)
+
+
+def test_twitch_token_validation_and_a_dead_refresh_token(tmp_path):
+    seen = {}
+
+    async def scenario():
+        runner, root = await _start(_token_stand_in(seen))
+        dead_runner, dead_root = await _start(_token_stand_in({}, refresh_status=400))
+        try:
+            tokens = twitch.Tokens("cid", "expired", "r1", id_base=f"{root}/oauth2")
+            async with aiohttp.ClientSession() as session:
+                assert (await tokens.validate(session))["login"] == "bot"
+                assert tokens.access_token == "fresh"
+                dead = twitch.Tokens("cid", "expired", "gone", id_base=f"{dead_root}/oauth2")
+                with pytest.raises(twitch.TwitchError, match="sign the bot account in again"):
+                    await dead.validate(session)
+                no_refresh = twitch.Tokens("cid", "expired", id_base=f"{root}/oauth2")
+                with pytest.raises(twitch.TwitchError, match="HTTP 401"):
+                    await no_refresh.validate(session)
+            stop = asyncio.Event()
+            checker = asyncio.ensure_future(twitch.keep_valid(dead, stop, every_s=0.05))
+            await asyncio.sleep(0.2)
+            stop.set()
+            await asyncio.wait_for(checker, 2)  # failures are logged, not raised
+        finally:
+            await runner.cleanup()
+            await dead_runner.cleanup()
+
+    asyncio.run(scenario())
+    assert "client_secret" not in seen["refresh_forms"][0]
+
+
+def test_twitch_tokens_from_the_environment_and_token_file(tmp_path, monkeypatch):
+    for name in ("TWITCH_REFRESH_TOKEN", "TWITCH_CLIENT_SECRET", "TWITCH_TOKEN_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "cid")
+    monkeypatch.setenv("TWITCH_USER_TOKEN", "tok")
+    plain = twitch.tokens_from_env()
+    assert (plain.access_token, plain.can_refresh, plain.token_file) == ("tok", False, None)
+    token_file = tmp_path / "tokens.json"
+    monkeypatch.setenv("TWITCH_REFRESH_TOKEN", "r1")
+    monkeypatch.setenv("TWITCH_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("TWITCH_TOKEN_FILE", str(token_file))
+    first = twitch.tokens_from_env()
+    assert (first.access_token, first.refresh_token, first.client_secret) == ("tok", "r1", "secret")
+    token_file.write_text(json.dumps({"access_token": "newer", "refresh_token": "r9"}))
+    later = twitch.tokens_from_env()
+    assert (later.access_token, later.refresh_token) == ("newer", "r9")
+
+
+def _chat_notification(mid: str, broadcaster: str, chatter: str, text: str) -> dict:
+    return {"metadata": {"message_id": f"n-{mid}", "message_type": "notification",
+                         "message_timestamp": "2026-01-01T00:00:01.000Z",
+                         "subscription_type": "channel.chat.message", "subscription_version": "1"},
+            "payload": {"subscription": {"type": "channel.chat.message"},
+                        "event": {"broadcaster_user_id": broadcaster, "chatter_user_id": chatter,
+                                  "chatter_user_login": chatter, "message_id": mid, "message": {"text": text}}}}
+
+
+def test_chat_hub_carries_several_channels_on_one_connection(tmp_path):
+    """Two recordings share one EventSub connection; each gets only its own channel's
+    chat, and a channel nobody records is dropped."""
+    import threading
+    import time
+
+    subscribed: list[tuple[str, str]] = []
+    connections = []
+    ready = threading.Event()
+    state = {}
+
+    async def eventsub(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        connections.append(ws)
+        await ws.send_json({"metadata": {"message_id": "w", "message_type": "session_welcome",
+                                         "message_timestamp": "2026-01-01T00:00:00.000Z"},
+                            "payload": {"session": {"id": "s-1", "status": "connected"}}})
+        while len(subscribed) < 2:
+            await asyncio.sleep(0.02)
+        for note in (_chat_notification("m1", "111", "alice", "first channel"),
+                     _chat_notification("m2", "222", "bob", "second channel"),
+                     _chat_notification("m3", "333", "carol", "nobody records this"),
+                     _chat_notification("m1", "111", "alice", "first channel")):  # repeated
+            await ws.send_json(note)
+        async for _ in ws:
+            pass
+        return ws
+
+    def serve():
+        loop = asyncio.new_event_loop()
+        state["loop"] = loop
+        app = web.Application()
+        app.router.add_get("/eventsub", eventsub)
+        runner, root = loop.run_until_complete(_start(app))
+        state["url"] = root.replace("http://", "ws://") + "/eventsub"
+        ready.set()
+        loop.run_forever()
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    assert ready.wait(5)
+
+    def fake_subscribe(broadcaster):
+        async def subscribe(session_id):
+            subscribed.append((session_id, broadcaster))
+            return broadcaster
+        return subscribe
+
+    hub = chat.ChatHub(state["url"]).start()
+    try:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        a = hub.add(tmp_path / "a" / "chat_capture.jsonl", chat.keep_login, fake_subscribe("111"))
+        b = hub.add(tmp_path / "b" / "chat_capture.jsonl", chat.keep_login, fake_subscribe("222"))
+        deadline = time.monotonic() + 5
+        while (a.count, b.count, hub.chat.unrouted) != (1, 1, 1) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        hub.remove(a)
+        hub.remove(b)
+    finally:
+        hub.stop()
+        state["loop"].call_soon_threadsafe(state["loop"].stop)
+        server.join(5)
+    assert subscribed == [("s-1", "111"), ("s-1", "222")] and len(connections) == 1
+    a_lines = canonical.read_jsonl(tmp_path / "a" / "chat_capture.jsonl")
+    b_lines = canonical.read_jsonl(tmp_path / "b" / "chat_capture.jsonl")
+    assert [(r["user_key"], r["text"]) for r in a_lines] == [("alice", "first channel")]
+    assert [(r["user_key"], r["text"]) for r in b_lines] == [("bob", "second channel")]
+    assert hub.chat.unrouted == 1 and not hub.chat.sinks
+
+
+def test_many_checks_every_rights_record_first(tmp_path, capsys):
+    from livecart.bench.replay.record import many
+
+    led = tmp_path / "rights.jsonl"
+    led.write_bytes(canonical.dumps_line({
+        "schema_version": 1, "rights_id": "r1", "owner": "x", "granted_by": "x", "document_ref": "DOC-1",
+        "allows": "internal_benchmark", "regions": ["IN"], "channels": ["allowed"], "valid_from": "2027-01-01",
+        "expires": None, "status": "active"}))
+
+    def entry(i, channel):
+        return {"source": f"https://www.twitch.tv/{channel}", "out_dir": str(tmp_path / f"out{i}"),
+                "recording_id": f"gear_{i}", "category": "gear", "rights_id": "r1", "channel": channel}
+
+    recs = tmp_path / "recordings.json"
+    recs.write_text(json.dumps([entry(1, "allowed"), entry(2, "other")]))
+    assert many.main([str(recs), "--ledger", str(led), "--as-of", "2027-06-01"]) == 2
+    assert "gear_2" in capsys.readouterr().err
+    assert not (tmp_path / "out1").exists() and not (tmp_path / "out2").exists()
+    recs.write_text(json.dumps([entry(1, "allowed"), entry(1, "allowed")]))
+    with pytest.raises(SystemExit, match="used twice"):
+        many.main([str(recs), "--ledger", str(led)])
+    recs.write_text(json.dumps([{**entry(1, "allowed"), "platform": "youtube"}]))
+    with pytest.raises(SystemExit, match="only Twitch"):
+        many.main([str(recs), "--ledger", str(led)])
