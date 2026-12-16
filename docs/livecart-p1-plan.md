@@ -22,8 +22,8 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | --- | --- | --- | --- | --- |
 | 1 | **Dedup hold** (3.3, 3.6) | Done (PR 12): keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
 | 2 | **Cut detector** (3.3) | A colour-aware stand-in: the luma-only one misses cuts between backgrounds of equal brightness (2 of 7 on one synthetic stream) | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
-| 3 | **Score-bug reader and the stable-read rule** (3.4) | Done in this PR: read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
-| 4 | **Tracker** (3.4) | An IoU tracker in the ByteTrack style, replacing the label IDs the oracle hands out today; tested with the oracle's jitter, drops and swaps, and with the epoch bump at a discontinuity | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
+| 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
+| 4 | **Tracker** (3.4) | Done in this PR: an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
 | 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; the synthetic chat already bursts after goals and new products | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
@@ -31,7 +31,7 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1 (done), 3 (this PR), then 4, 2, 6, 5, 8, 7. The score-bug
+Suggested order for the CPU half: 1 and 3 (done), 4 (this PR), then 2, 6, 5, 8, 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -127,3 +127,61 @@ wait at 8 fps, and three add another 125 ms or so for no gain here. Real bugs an
 get covered by replays and dim during transitions, so the rule should be checked again
 on real footage, with the misread rate measured instead of assumed.
 
+## Piece 4: the tracker
+
+P0 voted on the oracle's label IDs, so a product kept its identity for free. With
+`"tracker": {"kind": "iou"}` the pipeline gives each detection a track ID of its own
+and the vote runs per track. The tracker is in `refpipe/tracker.py`; it is a plain
+CPU stand-in for NvDCF, with the same job: say which box in this frame is the same
+product as a box in the last one.
+
+How it matches, frame by frame:
+
+1. Drop tracks not seen for `max_age_ms` (default 3 s).
+2. Pair same-class boxes with each track's predicted box (moved at the speed of its
+   last two boxes) by overlap, best overlap first, at `iou_min_ppm` or more (default 0.3).
+3. Speed pass: a box and a track still unpaired match if the box is within
+   `max_speed_px_s` (default 400 px/s) of the track's last box for the time between
+   them, capped at 1 s, and the two are within 25% in size. A side touching the frame
+   edge skips the size check, since a product sliding in or out changes width.
+4. Any box left over starts a new track. Track IDs are never reused.
+
+All tracks are dropped at a discontinuity, at a missing segment and, with
+`reset_at_cut` (default on), at a detected cut.
+
+Choices made, and why:
+
+- **A speed pass, not only overlap.** At 4 fps a product moving 200 px/s jumps 50 px
+  a frame, so a new track with no speed yet has no overlap with its next box.
+  Without the pass the gear streams split almost every product on every frame.
+- **Reset at cuts.** The camera moves between shots, so a box after a cut that sits
+  where another product was before it is a different product. Without the reset,
+  tracks linked across cuts and mixed two products' crops (6 merges).
+- **Splits are cheap, merges are not.** A split track starts a fresh vote, which only
+  costs time. A merge votes one product's crops into another's. The defaults trade a
+  few splits for no merges.
+- **The default stays `labels`.** The oracle's IDs are exact, and the tracker only
+  earns its place once a real detector feeds it (piece 8). Turning it on now proves
+  the vote no longer needs label IDs.
+
+Measured with `python -m livecart.bench.harness.sweep --preset tracker` on four
+synthetic streams (two sports, two gear; 4,320 sampled frames). A split is a product
+that ended up with more than one track; a merge is a track that held more than one
+product. The noisy rows add 8 px of jitter and drop 20% of detections.
+
+| Config | Products resolved | Recall | Precision | Tracks | Splits | Merges |
+| --- | --- | --- | --- | --- | --- | --- |
+| Labels (P0) | 14 | 1.0 | 1.0 | n/a | n/a | n/a |
+| **IoU tracker (default settings)** | **14** | **1.0** | **1.0** | **171** | **2** | **0** |
+| No speed pass | 14 | 1.0 | 1.0 | 374 | 205 | 0 |
+| No reset at cuts | 14 | 1.0 | 1.0 | 165 | 2 | 6 |
+| Max age 1 s | 14 | 1.0 | 1.0 | 228 | 59 | 0 |
+| Max age 10 s | 14 | 1.0 | 1.0 | 168 | 2 | 3 |
+| Labels, noisy | 14 | 1.0 | 1.0 | n/a | n/a | n/a |
+| IoU tracker, noisy | 14 | 1.0 | 1.0 | 179 | 12 | 1 |
+
+Every config resolves the same 14 products with the same outcomes and 9 goals; the
+event logs differ only in which track ID carried each vote. On synthetic data, where
+products never overlap within a shot, the tracker can't change the outcome; the
+splits and merges columns are what to watch on real footage, where products cross,
+get covered and change size.

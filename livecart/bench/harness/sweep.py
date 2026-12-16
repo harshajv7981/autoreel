@@ -46,6 +46,18 @@ PRESETS: dict[str, dict[str, dict]] = {
         "misread_2_reads": {"score_bug": {"source": "reader", "stable_reads": 2, "misread_ppm": 20_000}},
         "misread_3_reads": {"score_bug": {"source": "reader", "stable_reads": 3, "misread_ppm": 20_000}},
     },
+    # P1: tracking from the boxes instead of the oracle's label IDs, clean and with the
+    # oracle's noise (boxes jittered by up to 8 px, 20% of detections dropped)
+    "tracker": {
+        "labels": {"tracker": {"kind": "labels"}},
+        "iou": {"tracker": {"kind": "iou"}},
+        "iou_no_speed_pass": {"tracker": {"kind": "iou", "max_speed_px_s": 0}},
+        "iou_no_cut_reset": {"tracker": {"kind": "iou", "reset_at_cut": False}},
+        "iou_age_1s": {"tracker": {"kind": "iou", "max_age_ms": 1000}},
+        "iou_age_10s": {"tracker": {"kind": "iou", "max_age_ms": 10_000}},
+        "labels_noisy": {"tracker": {"kind": "labels"}, "oracle": {"jitter_px": 8, "drop_ppm": 200_000}},
+        "iou_noisy": {"tracker": {"kind": "iou"}, "oracle": {"jitter_px": 8, "drop_ppm": 200_000}},
+    },
 }
 
 SYNTH_DEFAULTS = {"min_box_short_side_px": 48}  # synthetic boxes can be as small as 60 px
@@ -70,6 +82,11 @@ def resolve_times(transitions: list[dict]) -> list[int]:
         elif t["to"] == "RESOLVED":
             out.append(t["media_ms"] - created[t["event_id"]])
     return out
+
+
+def _sum_or_none(summary: dict, key: str) -> int | None:
+    vals = [s[key] for s in summary.values() if key in s]
+    return sum(vals) if vals else None
 
 
 def measure(run_dir: Path, labels_dir: Path) -> dict:
@@ -97,6 +114,8 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
         "resolve_ms_p50": _pct(times, 50), "resolve_ms_max": max(times) if times else None,
         "bug_found": b.get("found"), "bug_changes": b.get("changes"), "bug_false": b.get("false_changes"),
         "bug_lag_ms_max": b.get("lag_ms_max"),
+        "tracks": _sum_or_none(summary, "tracks"), "track_fragments": _sum_or_none(summary, "track_fragments"),
+        "track_merges": _sum_or_none(summary, "track_merges"),
         "events_sha256": canonical.sha256_file(run_dir / "events.jsonl"),
     }
 
@@ -149,27 +168,31 @@ def _fmt(v) -> str:
 COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("resolved", "Resolved"), ("expired", "Expired"),
            ("recall", "Recall"), ("precision", "Precision"), ("resolve_ms_p50", "First crop to RESOLVED p50 ms"),
            ("resolve_ms_max", "max ms"), ("goals_found", "Goals"), ("false_goals", "False goals"),
-           ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms")]
+           ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms"),
+           ("tracks", "Tracks"), ("track_fragments", "Track fragments"), ("track_merges", "Track merges")]
 
 
 def render_md(result: dict) -> str:
+    # leave out columns no config filled (score-bug and tracker columns need those features on)
+    cols = [c for c in COLUMNS if any(row["total"][c[0]] is not None for row in result["configs"].values())]
+    head = ["| Config | Sampled | " + " | ".join(c[1] for c in cols) + " |",
+            "| --- | --- | " + " | ".join("---" for _ in cols) + " |"]
     lines = ["# Config sweep", "", f"Recordings: {', '.join(result['recordings'])}",
-             f"Base override: `{canonical.dumps(result['base']).decode()}`", "",
-             "| Config | Sampled | " + " | ".join(c[1] for c in COLUMNS) + " |",
-             "| --- | --- | " + " | ".join("---" for _ in COLUMNS) + " |"]
+             f"Base override: `{canonical.dumps(result['base']).decode()}`", "", *head]
     for name, row in result["configs"].items():
         t = row["total"]
-        lines.append(f"| {name} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in COLUMNS) + " |")
+        lines.append(f"| {name} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in cols) + " |")
     lines += ["", "Kept frames are the ones the detector would run on. Held frames were kept only because a "
               "product candidate was open. Recall and precision are per SKU per 10-minute bucket, as in report.md. "
               "Goals counts goal events against stood goal labels (the feed fires them too); the bug columns count "
-              "only what the score-bug reader read (n/a when the config takes score changes from the labels).", ""]
+              "only what the score-bug reader read. Track fragments are extra tracks a labeled appearance was split "
+              "into, track merges extra appearances a track took in (IoU tracker only). A column is left out when no "
+              "config filled it; n/a means this config doesn't have that feature on.", ""]
     for name, row in result["configs"].items():
         lines += [f"## {name}", "", f"Override: `{canonical.dumps(row['override']).decode()}`", "",
-                  "| Stream | Sampled | " + " | ".join(c[1] for c in COLUMNS) + " |",
-                  "| --- | --- | " + " | ".join("---" for _ in COLUMNS) + " |"]
+                  head[0].replace("| Config |", "| Stream |"), head[1]]
         for rid, t in row["streams"].items():
-            lines.append(f"| {rid} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in COLUMNS) + " |")
+            lines.append(f"| {rid} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in cols) + " |")
         lines.append("")
     return "\n".join(lines)
 

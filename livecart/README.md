@@ -24,7 +24,7 @@ livecart/
     replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
     replay/record/         recorder: a live stream's segments, chat and feed into the corpus
     replay/corpus/         rights ledger and corpus manifest
-    harness/refpipe/       reference pipeline: sampler, dedup, oracle, score-bug reader, vote, event state machine
+    harness/refpipe/       reference pipeline: sampler, dedup, oracle, tracker, score-bug reader, vote, events
     harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
     harness/report.py      report.json and report.md for one run
     harness/check.py       determinism checker: N runs, first differing line and frame
@@ -39,8 +39,8 @@ about 300 hours under the rights ledger and labeling it with the tools below.
 
 P1 (ingest and stage 1) has started on the parts that need neither a GPU nor real
 footage; [`docs/livecart-p1-plan.md`](../docs/livecart-p1-plan.md) lists every P1 piece,
-what can be built now and what waits. In so far: the dedup hold, the config sweep and
-the score-bug reader (all below).
+what can be built now and what waits. In so far: the dedup hold, the config sweep, the
+score-bug reader and the IoU tracker (all below).
 
 ## Rules every file follows
 
@@ -282,13 +282,15 @@ What it does, in order:
    a plain luma difference standing in for TransNetV2.
 4. **Oracle detector**: the labelled boxes, interpolated between keyframes, with seeded
    drop, jitter and same-class SKU swap knobs.
-5. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops,
+5. **Tracker**: by default each detection's track is its label ID; with
+   `tracker.kind: "iou"` the pipeline tracks from the boxes alone (below).
+6. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops, in one track,
    across 2 shots or 300 ms. Then the SKU gate, which always passes with the oracle.
-6. **Goals**: the feed's goal message and the score bug changing both fire; the
+7. **Goals**: the feed's goal message and the score bug changing both fire; the
    content-addressed event ID makes them one event. By default the score changes come
    from the labels; with `score_bug.source: "reader"` the pipeline reads the bug from
    the video instead (below).
-7. **Events**: an SQLite state machine where every move is a conditional
+8. **Events**: an SQLite state machine where every move is a conditional
    `UPDATE … WHERE state = expected RETURNING`, so repeats are no-ops. P0 stops at
    RESOLVED, EXPIRED (3 s after creation without a vote) or REJECTED. `oracle.storm`
    repeats every create and move N times to prove that.
@@ -320,6 +322,36 @@ resolve:
 python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
 python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 ```
+
+### IoU tracker
+
+P0 grouped crops for the vote by the oracle's label ID, which no real detector gives.
+With `"tracker": {"kind": "iou"}` the pipeline makes its own tracks from the boxes
+(blueprint 3.4, ByteTrack/SORT style, `refpipe/tracker.py`):
+
+- Each track predicts its box at constant velocity from its last two boxes. A detection
+  joins a track of the same class whose predicted box overlaps it by at least
+  `iou_min_ppm` (0.3), best overlap first.
+- What's left gets a second pass: same class, about the same size (a side cut off by
+  the frame edge isn't compared) and within reach of `max_speed_px_s` (400 px/s, over at
+  most 1 s). Without it a new track has no velocity, and a fast box at 4 fps moves clear
+  of itself and starts a new track on every frame.
+- A track unmatched for `max_age_ms` (3 s, the candidate TTL) is dropped, and all tracks
+  are dropped at a gap, a discontinuity or, with `reset_at_cut` (on), a detected cut.
+
+Every detection is tracked, qualified or not, so a product that's briefly blurred or
+cut off keeps its track; only qualified crops vote. With the IoU tracker `summary.json`
+counts tracks, fragments (extra tracks one labelled appearance was split into) and
+merges (extra appearances one track took in). Merges are the costly kind, because they
+mix two products' crops in one vote; a fragment only means a fresh vote.
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset tracker --out /tmp/sweep
+```
+
+The default stays `labels` until the detector interface (P1 piece 8) lets a real
+detector replace the oracle; with the oracle's clean boxes the two resolve the same products
+with the same outcomes.
 
 ### Score-bug reader
 

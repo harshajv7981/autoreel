@@ -19,6 +19,13 @@ DEFAULT_CONFIG: dict = {
     "cut_min_delta": 3,  # luma levels a pixel must change by to count toward a cut
     "cut_min_fraction_ppm": 500_000,  # share of the 64x64 pixels that must change
     "min_box_short_side_px": 96,  # 3.4 qualification
+    # 3.4 tracker. kind "labels" tracks by the oracle's label IDs (P0); "iou" gives
+    # each detection a track of its own making from the boxes (P1, tracker.py): same
+    # class, predicted IoU at least iou_min_ppm, else a similar-sized box within reach
+    # of max_speed_px_s (0: no second pass); dropped after max_age_ms unmatched (the
+    # candidate TTL), and all dropped at a detected cut when reset_at_cut is on.
+    "tracker": {"kind": "labels", "iou_min_ppm": 300_000, "max_speed_px_s": 400, "max_age_ms": 3000,
+                "reset_at_cut": True},
     "vote": {"window": 5, "min_hits": 3, "min_shots": 2, "min_span_ms": 300},  # 3.6
     "candidate_ttl_ms": 3000,  # 2.2
     "event_bucket_ms": 600_000,  # 2.2
@@ -51,6 +58,15 @@ def make_config(override: dict | None = None) -> dict:
     cfg = _merge(DEFAULT_CONFIG, override or {})
     if cfg["dedup_hold_ms"] < -1:
         raise ValueError("dedup_hold_ms must be -1 (off), 0 or more")
+    trk = cfg["tracker"]
+    if trk["kind"] not in ("labels", "iou"):
+        raise ValueError('tracker.kind must be "labels" or "iou"')
+    if not 0 < trk["iou_min_ppm"] <= 1_000_000:
+        raise ValueError("tracker.iou_min_ppm must be 1 to 1000000")
+    if trk["max_speed_px_s"] < 0:
+        raise ValueError("tracker.max_speed_px_s must be 0 or more")
+    if trk["max_age_ms"] < 0:
+        raise ValueError("tracker.max_age_ms must be 0 or more")
     bug = cfg["score_bug"]
     if bug["source"] not in ("labels", "reader"):
         raise ValueError('score_bug.source must be "labels" or "reader"')
