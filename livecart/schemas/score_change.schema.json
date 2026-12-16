@@ -1,0 +1,16 @@
+{
+  "$id": "https://schemas.livecart.invalid/score_change.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Score change",
+  "description": "One line of scorebug.jsonl: a new stable score the score-bug reader settled on (score_bug.source reader). Kept apart from the event log, because a goal the feed already announced makes no new transition, so the log alone can't show what the reader saw.",
+  "type": "object",
+  "properties": {
+    "stream": {"$ref": "defs.schema.json#/$defs/id"},
+    "media_ms": {"$ref": "defs.schema.json#/$defs/media_ms", "description": "The sampled frame whose read made the score stable"},
+    "kind": {"enum": ["initial", "goal", "correction"], "description": "initial: the stream's first stable score, fires nothing; goal: no score went down, fires score_changed; correction: a score went down, fires nothing"},
+    "score_before": {"oneOf": [{"type": "null"}, {"$ref": "defs.schema.json#/$defs/score"}]},
+    "score_after": {"$ref": "defs.schema.json#/$defs/score"}
+  },
+  "required": ["stream", "media_ms", "kind", "score_before", "score_after"],
+  "additionalProperties": false
+}

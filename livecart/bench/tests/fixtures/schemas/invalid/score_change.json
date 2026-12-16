@@ -1,0 +1,21 @@
+[
+  {
+    "record": {
+      "stream": "synth_sports_s11",
+      "media_ms": 9125,
+      "kind": "score",
+      "score_before": {"home": 0, "away": 0},
+      "score_after": {"home": 1, "away": 0}
+    },
+    "expect": "$.kind"
+  },
+  {
+    "record": {
+      "stream": "synth_sports_s11",
+      "media_ms": 9125,
+      "kind": "goal",
+      "score_before": {"home": 0, "away": 0}
+    },
+    "expect": "score_after"
+  }
+]

@@ -2,6 +2,7 @@
 recordings and compare what each costs and finds.
 
     python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
+    python -m livecart.bench.harness.sweep --synthetic --preset scorebug --out /tmp/sweep
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --preset dedup --out DIR
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 
@@ -9,7 +10,8 @@ Every config is a partial override of refpipe's defaults (refpipe/config.py), li
 --config for the pipeline itself. For each one it reports, per stream and in total:
 sampled and kept frames (what the detector would run on), frames kept only by the
 hold, product events resolved and expired, product recall and precision, goals found,
-and the media time from a product event's first crop to RESOLVED.
+the media time from a product event's first crop to RESOLVED, and, when the score-bug
+reader is on, the score changes it read, its false ones and how late it read them.
 
 It writes sweep.json and sweep.md, plus each run's own folder. Runs read from disk,
 so the numbers are exact and repeatable; this is for choosing settings, not for
@@ -34,6 +36,15 @@ PRESETS: dict[str, dict[str, dict]] = {
         "hold_500": {"dedup_hold_ms": 500},
         "ttl_6s_no_hold": {"dedup_hold_ms": -1, "candidate_ttl_ms": 6000},
         "no_dedup": {"dhash_max_hamming": -1, "dedup_hold_ms": -1},
+    },
+    # P1: goals from reading the score bug, and what the stable-read rule buys when
+    # reads go wrong (misread_ppm corrupts 2% of reads)
+    "scorebug": {
+        "labels": {"score_bug": {"source": "labels"}},
+        "reader": {"score_bug": {"source": "reader"}},
+        "misread_1_read": {"score_bug": {"source": "reader", "stable_reads": 1, "misread_ppm": 20_000}},
+        "misread_2_reads": {"score_bug": {"source": "reader", "stable_reads": 2, "misread_ppm": 20_000}},
+        "misread_3_reads": {"score_bug": {"source": "reader", "stable_reads": 3, "misread_ppm": 20_000}},
     },
 }
 
@@ -72,6 +83,8 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
     times = resolve_times(transitions)
     sc = R.score_products(transitions, products, ids.BUCKET_MS)["total"]
     g = R.score_goals(transitions, goals)
+    bug_path = run_dir / "scorebug.jsonl"
+    b = R.score_bug(canonical.read_jsonl(bug_path), goals) if bug_path.exists() else {}
     return {
         "sampled_frames": sum(s.get("sampled_frames", 0) for s in summary.values()),
         "kept_frames": sum(s.get("kept_frames", 0) for s in summary.values()),
@@ -82,6 +95,8 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
         "recall": sc["recall"], "precision": sc["precision"],
         "goals_found": g["found"], "goals": g["goals"], "false_goals": g["false_goals"],
         "resolve_ms_p50": _pct(times, 50), "resolve_ms_max": max(times) if times else None,
+        "bug_found": b.get("found"), "bug_changes": b.get("changes"), "bug_false": b.get("false_changes"),
+        "bug_lag_ms_max": b.get("lag_ms_max"),
         "events_sha256": canonical.sha256_file(run_dir / "events.jsonl"),
     }
 
@@ -117,6 +132,9 @@ def _measure_stream(run_dir: Path, labels: Path, rid: str) -> dict:
                                                  *[t for t in transitions if t["stream"] == rid]])
     summary = json.loads((run_dir / "summary.json").read_bytes())
     canonical.write_json(sub / "summary.json", {rid: summary[rid]})
+    if (run_dir / "scorebug.jsonl").exists():
+        canonical.write_jsonl(sub / "scorebug.jsonl",
+                              [c for c in canonical.read_jsonl(run_dir / "scorebug.jsonl") if c["stream"] == rid])
     m = measure(sub, labels)
     m.pop("events_sha256")
     return m
@@ -130,7 +148,8 @@ def _fmt(v) -> str:
 
 COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("resolved", "Resolved"), ("expired", "Expired"),
            ("recall", "Recall"), ("precision", "Precision"), ("resolve_ms_p50", "First crop to RESOLVED p50 ms"),
-           ("resolve_ms_max", "max ms")]
+           ("resolve_ms_max", "max ms"), ("goals_found", "Goals"), ("false_goals", "False goals"),
+           ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms")]
 
 
 def render_md(result: dict) -> str:
@@ -142,7 +161,9 @@ def render_md(result: dict) -> str:
         t = row["total"]
         lines.append(f"| {name} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in COLUMNS) + " |")
     lines += ["", "Kept frames are the ones the detector would run on. Held frames were kept only because a "
-              "product candidate was open. Recall and precision are per SKU per 10-minute bucket, as in report.md.", ""]
+              "product candidate was open. Recall and precision are per SKU per 10-minute bucket, as in report.md. "
+              "Goals counts goal events against stood goal labels (the feed fires them too); the bug columns count "
+              "only what the score-bug reader read (n/a when the config takes score changes from the labels).", ""]
     for name, row in result["configs"].items():
         lines += [f"## {name}", "", f"Override: `{canonical.dumps(row['override']).decode()}`", "",
                   "| Stream | Sampled | " + " | ".join(c[1] for c in COLUMNS) + " |",

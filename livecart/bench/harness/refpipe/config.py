@@ -23,6 +23,11 @@ DEFAULT_CONFIG: dict = {
     "candidate_ttl_ms": 3000,  # 2.2
     "event_bucket_ms": 600_000,  # 2.2
     "oracle": {"seed": 0, "drop_ppm": 0, "jitter_px": 0, "swap_ppm": 0, "storm": 1},
+    # 3.4 score bug. source "labels" takes score changes from the labels (P0);
+    # "reader" reads the bug from the video (P1, scorebug.py) with the layout named
+    # here and fires after stable_reads identical reads. seed and misread_ppm are a
+    # test knob that corrupts reads.
+    "score_bug": {"source": "labels", "layout": "synth_sevenseg", "stable_reads": 2, "seed": 0, "misread_ppm": 0},
 }
 
 
@@ -46,6 +51,13 @@ def make_config(override: dict | None = None) -> dict:
     cfg = _merge(DEFAULT_CONFIG, override or {})
     if cfg["dedup_hold_ms"] < -1:
         raise ValueError("dedup_hold_ms must be -1 (off), 0 or more")
+    bug = cfg["score_bug"]
+    if bug["source"] not in ("labels", "reader"):
+        raise ValueError('score_bug.source must be "labels" or "reader"')
+    if bug["stable_reads"] < 1:
+        raise ValueError("score_bug.stable_reads must be at least 1")
+    if not 0 <= bug["misread_ppm"] <= 1_000_000:
+        raise ValueError("score_bug.misread_ppm must be 0 to 1000000")
     if cfg["oracle"]["storm"] < 1:
         raise ValueError("oracle.storm must be at least 1")
     canonical.dumps(cfg)  # integers only

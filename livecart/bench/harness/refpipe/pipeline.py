@@ -7,6 +7,9 @@ log. Inputs are processed in a fixed order: at each sampled frame, first the fee
 goals and candidate expiries that fall at or before it (by time, expiries first on a
 tie), then score changes the score bug shows on that frame, then detections.
 
+Score changes come from the labels (score_bug.source "labels", P0) or from reading
+the bug in every sampled frame (source "reader", P1; see scorebug.py).
+
 Outputs (in out_dir):
 - events.jsonl: the run manifest, then one line per state transition, sorted by
   media time, stream and sequence number (canonical JSON; this is the hashed log)
@@ -15,6 +18,9 @@ Outputs (in out_dir):
   hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
   so a logic change can show here too; run with -1 to separate the two
 - summary.json: counts per stream (segments, frames, events by final state)
+- scorebug.jsonl: with the reader on, one line per new stable score (canonical
+  JSON, not hashed: the goals it fired are in the log, but a goal the feed already
+  announced makes no new transition)
 - trace.jsonl: wall-clock spans per stage and the client's per-segment arrival, lag,
   404s and 503s; never hashed, read by the report
 
@@ -38,9 +44,10 @@ from pathlib import Path
 
 from ...common import canonical, ids, schemas
 from ..trace import NullTracer, Tracer
+from . import scorebug
 from .config import config_sha256
 from .events import EventStore
-from .frames import Sampler, decode_segment
+from .frames import Sampler, decode_crop, decode_segment
 from .oracle import GoalTrigger, Oracle, goal_triggers
 from .segments import Segment, disk_segments, http_segments
 
@@ -68,6 +75,7 @@ class StreamResult:
     transitions: list[dict]
     frames: list[dict]
     summary: dict
+    score_changes: list[dict] = field(default_factory=list)  # scorebug.jsonl lines (reader only)
     client: list[dict] = field(default_factory=list)  # per-entry arrival, lag, 404s, 503s (wall clock)
     max_queue: int = 0
 
@@ -136,7 +144,16 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     store = EventStore(stream)
     triggers = goal_triggers(goals, feed)
     feed_q = deque(t for t in triggers if t.source == "feed_goal")
-    bug_q = deque(t for t in triggers if t.source == "score_changed")
+    bug = cfg["score_bug"]
+    # the reader runs on streams with a match (sports); gear has no score bug
+    reading = bug["source"] == "reader" and manifest.get("match_id") is not None
+    if reading:
+        layout = scorebug.layout_for(bug["layout"], manifest["width"], manifest["height"])
+        stable = scorebug.StableScore(bug["stable_reads"])
+        bug_q: deque = deque()
+    else:
+        bug_q = deque(t for t in triggers if t.source == "score_changed")
+    score_changes: list[dict] = []
     tracks: dict[tuple[str, int], Track] = {}
     epoch = 0
     frames: list[dict] = []
@@ -164,10 +181,21 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 return
 
-    def on_frame(s) -> None:
+    def on_frame(s, change: scorebug.Change | None = None) -> None:
         advance(s.media_ms)
         while bug_q and bug_q[0].media_ms <= s.media_ms:
             fire_goal(bug_q.popleft(), s.media_ms)
+        if change is not None:
+            after = {"home": change.after[0], "away": change.after[1]}
+            before = None if change.before is None else {"home": change.before[0], "away": change.before[1]}
+            score_changes.append({"stream": stream, "media_ms": s.media_ms, "kind": change.kind,
+                                  "score_before": before, "score_after": after})
+            counts[f"score_bug_{change.kind}s"] += 1
+            if change.kind == "goal":
+                if sum(change.after) - sum(change.before) > 1:
+                    counts["score_bug_jumps"] += 1
+                fire_goal(GoalTrigger(s.media_ms, "score_changed", manifest["match_id"], after,
+                                      f"bug@{s.media_ms}"), s.media_ms)
         if not s.keep:
             return
         frames.append({"stream": stream, "media_ms": s.media_ms, "dhash": f"{s.dhash:016x}", "cut": s.cut,
@@ -211,15 +239,22 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             epoch += 1
             tracks.clear()
             sampler.reset_after_gap()
+            if reading:
+                stable.gap()
         if seg.status == "repeat":
             continue
         if seg.data is None:
             sampler.reset_after_gap()
+            if reading:
+                stable.gap()
             continue
         with tracer.span(stream, "decode", seg.index):
             decoded = decode_segment(seg.data)
+            crops = decode_crop(seg.data, layout.crop) if reading else None
+        if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
+            raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
         with tracer.span(stream, "process", seg.index):
-            for rel_ms, luma in decoded:
+            for i, (rel_ms, luma) in enumerate(decoded):
                 if rel_ms >= seg.duration_ms:
                     continue  # belongs to the next segment's time span
                 counts["decoded_frames"] += 1
@@ -234,13 +269,20 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 counts["sampled_frames"] += 1
                 counts["kept_frames"] += s.keep
                 counts["held_frames"] += s.held
-                on_frame(s)
+                change = None
+                if reading:
+                    read = scorebug.read_score(layout, crops[i][1])
+                    read = scorebug.misread(read, bug["seed"], bug["misread_ppm"], stream, media_ms)
+                    counts["score_bug_reads"] += 1
+                    counts["score_bug_unreadable"] += read is None
+                    change = stable.feed(read)
+                on_frame(s, change)
     advance(None)
 
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
-    return StreamResult(stream, store.log, frames, summary, client, depth[0])
+    return StreamResult(stream, store.log, frames, summary, score_changes, client, depth[0])
 
 
 def code_version(root: Path = REPO_ROOT) -> str:
@@ -325,6 +367,11 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
     canonical.write_jsonl(out_dir / "frames.jsonl", frames)
     summary = {r.stream: r.summary for r in sorted(results, key=lambda r: r.stream)}
     canonical.write_json(out_dir / "summary.json", summary)
+    changes = sorted((c for r in results for c in r.score_changes), key=lambda c: (c["media_ms"], c["stream"]))
+    for i, c in enumerate(changes):
+        schemas.validate("score_change", c, where=f"score change {i}")
+    if cfg["score_bug"]["source"] == "reader":
+        canonical.write_jsonl(out_dir / "scorebug.jsonl", changes)
     trace = [{"type": "run", "wall_us": wall_us, "workers": workers,
               "modes": {r.stream: ("http" if i.url else "disk") for r, i in zip(results, inputs, strict=True)},
               "max_queue": {r.stream: r.max_queue for r in results}}]
