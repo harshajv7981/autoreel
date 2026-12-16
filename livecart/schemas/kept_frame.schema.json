@@ -10,8 +10,9 @@
     "dhash": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "dHash64 of the frame's 64x64 luma, as 16 hex digits"},
     "cut": {"type": "boolean", "description": "The cut detector fired on this frame"},
     "shot": {"type": "integer", "minimum": 0, "description": "Cuts seen so far in this stream"},
-    "epoch": {"type": "integer", "minimum": 0, "description": "Track epoch: discontinuities seen so far"}
+    "epoch": {"type": "integer", "minimum": 0, "description": "Track epoch: discontinuities seen so far"},
+    "held": {"type": "boolean", "description": "Kept only because a product candidate was open, though dHash called it a duplicate (dedup_hold_ms)"}
   },
-  "required": ["stream", "media_ms", "dhash", "cut", "shot", "epoch"],
+  "required": ["stream", "media_ms", "dhash", "cut", "shot", "epoch", "held"],
   "additionalProperties": false
 }

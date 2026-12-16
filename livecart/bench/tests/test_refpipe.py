@@ -87,6 +87,35 @@ def test_sampler_takes_frames_by_presentation_time():
     assert s2.feed(520, img).keep  # first frame after a gap is kept
 
 
+def test_sampler_hold_keeps_duplicates_while_a_candidate_is_open():
+    img = np.zeros((64, 64), dtype=np.uint8)
+    s = Sampler(4, 6, 3, 500_000)
+    first = s.feed(0, img)
+    assert first.keep and not first.held
+    assert not s.feed(280, img).keep  # no hold: a duplicate is dropped
+    held = s.feed(520, img, hold_ms=0)  # a candidate is open: kept anyway
+    assert held.keep and held.held
+    # hold_ms counts from the last kept frame, held ones included
+    s = Sampler(4, 6, 3, 500_000)
+    s.feed(0, img)
+    got = [(ms, f.keep) for ms in (280, 520, 760, 1000, 1280) if (f := s.feed(ms, img, hold_ms=500))]
+    assert got == [(280, False), (520, True), (760, False), (1000, False), (1280, True)]
+    # a negative hold (-1, off) never keeps a duplicate
+    assert not s.feed(1520, img, hold_ms=-1).keep
+    # a real change is a plain keep, never marked held
+    other = np.tile(np.arange(0, 256, 4, dtype=np.uint8), (64, 1))
+    changed = s.feed(1760, other, hold_ms=0)
+    assert changed.keep and not changed.held
+    assert not s.due(1761) and s.due(2000)
+
+
+def test_dedup_hold_config():
+    assert DEFAULT_CONFIG["dedup_hold_ms"] == 0
+    assert make_config({"dedup_hold_ms": -1})["dedup_hold_ms"] == -1
+    with pytest.raises(ValueError):
+        make_config({"dedup_hold_ms": -2})
+
+
 def test_decode_segment_gives_timed_luma(sports_recording):
     data = (sports_recording / "video" / "seg_000003.ts").read_bytes()
     a, b = decode_segment(data), decode_segment(data)
@@ -226,6 +255,34 @@ def test_gear_run(gear_recording, tmp_path):
     assert any(t["to"] == "RESOLVED" for t in log)
 
 
+@pytest.mark.parametrize("which", ["sports", "gear"])
+def test_hold_lets_still_products_finish_their_vote(which, sports_recording, gear_recording, tmp_path):
+    """P0 finding: dedup drops most frames of a still product, so its candidate expires
+    before 3 crops. The hold keeps frames only while a candidate is open: no expiries,
+    at a cost of a handful of frames rather than all of them."""
+    rec = sports_recording if which == "sports" else gear_recording
+    out = {}
+    for name, override in {"off": {"dedup_hold_ms": -1}, "hold": {}, "all": {"dhash_max_hamming": -1}}.items():
+        res = run(rec, tmp_path / name, override)
+        summary = next(iter(res["summary"].values()))
+        final = {}
+        for t in lines(tmp_path / name / "events.jsonl")[1:]:
+            if t["kind"] == "product":
+                final[t["event_id"]] = t["to"]
+        out[name] = (summary, final)
+        held = [f for f in lines(tmp_path / name / "frames.jsonl") if f["held"]]
+        assert len(held) == summary["held_frames"]
+        for f in held:
+            schemas.validate("kept_frame", f)
+    hold_summary, hold_final = out["hold"]
+    assert hold_final and set(hold_final.values()) == {"RESOLVED"}
+    assert set(hold_final) == set(out["all"][1])  # the same events as with no dedup at all
+    assert out["off"][0]["held_frames"] == 0 and hold_summary["held_frames"] > 0
+    # the hold costs a few detector frames, far fewer than turning dedup off
+    assert out["off"][0]["kept_frames"] < hold_summary["kept_frames"]
+    assert hold_summary["kept_frames"] * 3 < out["all"][0]["kept_frames"] == hold_summary["sampled_frames"]
+
+
 def test_runs_are_byte_identical_across_processes(sports_recording, tmp_path):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps(SYNTH))
@@ -247,10 +304,16 @@ def test_duplicate_storm_changes_nothing(sports_recording, tmp_path):
 
 
 def test_oracle_noise_changes_the_log(sports_recording, tmp_path):
-    a = run(sports_recording, tmp_path / "a")
-    b = run(sports_recording, tmp_path / "b", {"oracle": {"seed": 1, "swap_ppm": 300_000, "drop_ppm": 200_000}})
+    noise = {"seed": 1, "swap_ppm": 300_000, "drop_ppm": 200_000}
+    # with the hold off, kept frames don't depend on decisions
+    a = run(sports_recording, tmp_path / "a", {"dedup_hold_ms": -1})
+    b = run(sports_recording, tmp_path / "b", {"dedup_hold_ms": -1, "oracle": noise})
     assert a["frames_sha256"] == b["frames_sha256"]  # same frames,
     assert a["events_sha256"] != b["events_sha256"]  # different decisions
+    # with it on, open candidates decide which duplicates are kept, so frames can follow the logic
+    c = run(sports_recording, tmp_path / "c")
+    d = run(sports_recording, tmp_path / "d", {"oracle": noise})
+    assert c["events_sha256"] != d["events_sha256"]
 
 
 @pytest.mark.parametrize("speed", ["turbo", "10x"])

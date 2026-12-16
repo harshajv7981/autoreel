@@ -11,7 +11,9 @@ Outputs (in out_dir):
 - events.jsonl: the run manifest, then one line per state transition, sorted by
   media time, stream and sequence number (canonical JSON; this is the hashed log)
 - frames.jsonl: one line per kept frame with its dHash, hashed separately, so a
-  mismatch shows whether decoding and sampling or the logic diverged
+  mismatch shows whether decoding and sampling or the logic diverged. With the dedup
+  hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
+  so a logic change can show here too; run with -1 to separate the two
 - summary.json: counts per stream (segments, frames, events by final state)
 - trace.jsonl: wall-clock spans per stage and the client's per-segment arrival, lag,
   404s and 503s; never hashed, read by the report
@@ -126,6 +128,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     vote = cfg["vote"]
     storm = cfg["oracle"]["storm"]
     ttl = cfg["candidate_ttl_ms"]
+    hold_ms = cfg["dedup_hold_ms"]
     bucket = cfg["event_bucket_ms"]
     sampler = Sampler(cfg["sample_fps"][manifest["category"]], cfg["dhash_max_hamming"],
                       cfg["cut_min_delta"], cfg["cut_min_fraction_ppm"])
@@ -168,7 +171,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
         if not s.keep:
             return
         frames.append({"stream": stream, "media_ms": s.media_ms, "dhash": f"{s.dhash:016x}", "cut": s.cut,
-                       "shot": s.shot, "epoch": epoch})
+                       "shot": s.shot, "epoch": epoch, "held": s.held})
         for det in oracle.detect(s.media_ms):
             counts["detections"] += 1
             x, y, w, h = det.box
@@ -220,11 +223,17 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 if rel_ms >= seg.duration_ms:
                     continue  # belongs to the next segment's time span
                 counts["decoded_frames"] += 1
-                s = sampler.feed(seg.start_ms + rel_ms, luma)
-                if s is None:
+                media_ms = seg.start_ms + rel_ms
+                if not sampler.due(media_ms):
                     continue
+                # expiries and feed goals up to this frame first, so the hold sees
+                # only candidates that are still open now
+                advance(media_ms)
+                hold = hold_ms if hold_ms >= 0 and store.has_open_candidate() else None
+                s = sampler.feed(media_ms, luma, hold)
                 counts["sampled_frames"] += 1
                 counts["kept_frames"] += s.keep
+                counts["held_frames"] += s.held
                 on_frame(s)
     advance(None)
 

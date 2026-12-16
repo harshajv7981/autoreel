@@ -1,0 +1,78 @@
+# Livecart P1 plan: what can be built before the GPU and the real footage
+
+P1 in the blueprint ([section 5.2](live-commerce-agent-blueprint.md#52-milestones-and-acceptance-gates))
+is *Ingest + Stage 1*: DeepStream, YOLOE TensorRT, a tracker, dedup, T-DEED and the
+score-bug OCR. Its gate:
+
+| Gate check | Needs |
+| --- | --- |
+| at least 16 streams per GPU at 4 fps | a GPU (L4 or L40S class) |
+| frame to track p99 at most 100 ms | a GPU; the tracer that measures it exists from P0 |
+| qualified-crop recall at least 0.90 per class | a real detector and the labelled corpus |
+| score-bug goal recall 1.0 and no false goals on the labelled goals | the score-bug reader; real broadcast labels for the final number |
+
+The labelled corpus waits on footage rights (SoccerNet and the partner streamers), and
+nothing in P1 should rent a GPU before the CPU-side logic is settled. So P1 is built in
+two halves: the logic that decides what happens, on CPU against the synthetic streams
+and the P0 replay harness, and later the GPU engines that feed it.
+
+## Piece by piece
+
+| # | Piece (blueprint section) | Build and test now on CPU | Waits on a GPU | Waits on real footage or labels |
+| --- | --- | --- | --- | --- |
+| 1 | **Dedup hold** (3.3, 3.6) | Done in this PR: keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
+| 2 | **Cut detector** (3.3) | A colour-aware stand-in: the luma-only one misses cuts between backgrounds of equal brightness (2 of 7 on one synthetic stream) | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
+| 3 | **Score-bug reader and the stable-read rule** (3.4) | Read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR, and the gate's goal recall 1.0 and no false goals can be checked on it now | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
+| 4 | **Tracker** (3.4) | An IoU tracker in the ByteTrack style, replacing the label IDs the oracle hands out today; tested with the oracle's jitter, drops and swaps, and with the epoch bump at a discontinuity | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
+| 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
+| 6 | **Chat surge** (3.3) | Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; the synthetic chat already bursts after goals and new products | nothing | tuning on real chat |
+| 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
+| 8 | **Detector interface** (3.4) | One `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
+| 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
+| 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
+
+Suggested order for the CPU half: 1 (this PR), then 3, 4, 2, 6, 5, 8, 7. The score-bug
+reader comes first because it closes a P1 gate line on synthetic data alone, and the
+tracker next because every later detector result goes through it.
+
+## Piece 1: the dedup hold
+
+P0 found that dedup and the vote pull against each other: dedup drops about 87% of
+sampled frames, so a product that sits still makes no new dHash and rarely gets 3 crops
+inside its 3 s candidate window. It expires though it was on screen the whole time.
+
+The fix: while any product candidate is open on a stream, the sampler keeps a sampled
+frame even when dHash calls it a duplicate, once `dedup_hold_ms` of media time has passed
+since the last kept frame (default 0: every sampled frame). As soon as no candidate is
+open, dedup works as before. Kept frames from the hold are marked `held` in
+`frames.jsonl`. The decision only reads media time and the event store, so runs stay
+byte-identical at any speed.
+
+The other options and what they cost, measured with
+`python -m livecart.bench.harness.sweep --preset dedup` on four synthetic recordings
+(sports 60 s and 120 s, gear 120 s and 600 s; 4,320 sampled frames):
+
+| Config | Kept frames | Held | Resolved | Expired | Recall | First crop to RESOLVED, p50 / max ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| P0, no hold | 639 | 0 | 8 | 6 | 0.571 | 1000 / 2240 |
+| **Hold at every sampled frame (`dedup_hold_ms: 0`)** | **663** | 26 | **14** | **0** | **1.000** | **480 / 520** |
+| Hold every 500 ms | 648 | 13 | 12 | 2 | 0.857 | 1000 / 1280 |
+| No hold, TTL 6 s instead of 3 s | 639 | 0 | 8 | 6 | 0.571 | 1000 / 2240 |
+| No dedup at all | 4320 | 0 | 14 | 0 | 1.000 | 480 / 520 |
+
+Precision was 1.000 in every row (the oracle detector makes no mistakes with its noise
+knobs at zero). Recall is per SKU per 10-minute bucket, as in `report.md`.
+
+- **Hold at every sampled frame** (the new default) gives exactly what no dedup gives,
+  every candidate resolved in about half a second, for 24 more detector frames (4%).
+- **Hold every 500 ms** saves 15 of those frames but loses 2 candidates and doubles the
+  wait, because 3 crops 500 ms apart don't always fit while the product is qualified.
+- **No dedup** gets the same events but runs the detector on 6.5 times as many frames.
+- **A longer TTL** changes nothing: a product that sits still makes no new kept frame at
+  all until a cut, however long the candidate waits.
+- **Counting a still product as present without a new crop** was left out: one bad
+  crop would echo into the 3 votes the rule exists to require.
+
+On real streams a static streamer camera is exactly where dedup saves the most, and the
+hold costs at most the frames inside each candidate's 3 s window. The sweep should be run
+again on the corpus once it exists.

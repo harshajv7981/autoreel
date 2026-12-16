@@ -28,6 +28,7 @@ livecart/
     harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
     harness/report.py      report.json and report.md for one run
     harness/check.py       determinism checker: N runs, first differing line and frame
+    harness/sweep.py       config sweep: one run per config, frames kept and events found side by side
     harness/gate.py        the P0 gate, end to end, on given or synthetic recordings
     labels/                validators, double-label agreement, splits, coverage, CVAT converter, SKU page
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
@@ -35,6 +36,11 @@ livecart/
 
 All six P0 milestones are in. What's left for the gate is the real corpus: recording
 about 300 hours under the rights ledger and labeling it with the tools below.
+
+P1 (ingest and stage 1) has started on the parts that need neither a GPU nor real
+footage; [`docs/livecart-p1-plan.md`](../docs/livecart-p1-plan.md) lists every P1 piece,
+what can be built now and what waits. In so far: the dedup hold (below) and the config
+sweep.
 
 ## Rules every file follows
 
@@ -271,8 +277,9 @@ What it does, in order:
 2. **Frames**: each segment is decoded by ffmpeg to 64x64 grey with bit-exact flags, timed
    from the segment's start plus the frame's own timestamp.
 3. **Sampling**: 4 fps for gear, 8 fps for sports, by presentation time. A sampled frame
-   is kept after a cut, or when its dHash is more than 6 bits from the last kept frame.
-   The cut detector is a plain luma difference standing in for TransNetV2 until P1.
+   is kept after a cut, or when its dHash is more than 6 bits from the last kept frame,
+   or (the P1 hold) while a product candidate is open on the stream. The cut detector is
+   a plain luma difference standing in for TransNetV2.
 4. **Oracle detector**: the labelled boxes, interpolated between keyframes, with seeded
    drop, jitter and same-class SKU swap knobs.
 5. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops,
@@ -290,15 +297,26 @@ It writes `events.jsonl` (a run manifest line, then transitions sorted by media 
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
 at turbo or 10x, and with the same fault schedule either way.
 
-### Dedup and the vote pull against each other
+### Dedup and the vote: the hold
 
 With the blueprint's numbers, dedup drops about 87% of sampled frames on the synthetic
-streams. A product that sits still then rarely gets 3 crops inside the 3 s candidate
-window, so it expires. On a 60 s sports run with 48 px boxes allowed, 4 events resolve
-and 2 expire; keeping every sampled frame (`dhash_max_hamming: -1`) resolves all 6. On a
-600 s gear run it's 3 resolved and 1 expired against 4 and 0. P1 has to pick: vote on
-sampled frames rather than kept ones, lengthen the window, or let a still product count
-as present without a new crop.
+streams. In P0 a product that sat still then rarely got 3 crops inside the 3 s candidate
+window, so it expired (60 s sports: 4 resolved, 2 expired). Since P1, while a product
+candidate is open the sampler also keeps duplicate frames, once `dedup_hold_ms` (default
+0, every sampled frame) has passed since the last kept one; such frames are marked
+`held` in `frames.jsonl`. Every candidate on the synthetic streams now resolves, for
+about 4% more kept frames (numbers in the P1 plan). `-1` turns the hold off. With the
+hold on, open candidates decide which duplicates are kept, so a logic change can also
+change `frames.jsonl`; run with `-1` to tell decoding and logic apart.
+
+Compare settings with the sweep, which runs the pipeline once per config and writes
+`sweep.md` with kept frames, events resolved and expired, recall, precision and time to
+resolve:
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
+python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
+```
 
 The tests use `min_box_short_side_px: 48` because the synthetic boxes can be as small as 60 px;
 the default 96 is set for a real detector.
