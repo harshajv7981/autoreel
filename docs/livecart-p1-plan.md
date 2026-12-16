@@ -20,9 +20,9 @@ and the P0 replay harness, and later the GPU engines that feed it.
 
 | # | Piece (blueprint section) | Build and test now on CPU | Waits on a GPU | Waits on real footage or labels |
 | --- | --- | --- | --- | --- |
-| 1 | **Dedup hold** (3.3, 3.6) | Done in this PR: keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
+| 1 | **Dedup hold** (3.3, 3.6) | Done (PR 12): keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
 | 2 | **Cut detector** (3.3) | A colour-aware stand-in: the luma-only one misses cuts between backgrounds of equal brightness (2 of 7 on one synthetic stream) | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
-| 3 | **Score-bug reader and the stable-read rule** (3.4) | Read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR, and the gate's goal recall 1.0 and no false goals can be checked on it now | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
+| 3 | **Score-bug reader and the stable-read rule** (3.4) | Done in this PR: read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
 | 4 | **Tracker** (3.4) | An IoU tracker in the ByteTrack style, replacing the label IDs the oracle hands out today; tested with the oracle's jitter, drops and swaps, and with the epoch bump at a discontinuity | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
 | 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; the synthetic chat already bursts after goals and new products | nothing | tuning on real chat |
@@ -31,7 +31,7 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1 (this PR), then 3, 4, 2, 6, 5, 8, 7. The score-bug
+Suggested order for the CPU half: 1 (done), 3 (this PR), then 4, 2, 6, 5, 8, 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -76,3 +76,54 @@ knobs at zero). Recall is per SKU per 10-minute bucket, as in `report.md`.
 On real streams a static streamer camera is exactly where dedup saves the most, and the
 hold costs at most the frames inside each candidate's 3 s window. The sweep should be run
 again on the corpus once it exists.
+
+## Piece 3: the score-bug reader
+
+P0 took score changes from the labels, so no goal ever depended on the pixels. With
+`"score_bug": {"source": "reader"}` the pipeline crops the bug out of every sampled
+frame at full resolution (a second bit-exact ffmpeg decode of the segment, cropped,
+not scaled), reads both scores, and fires `score_changed` on the blueprint's rule:
+two identical reads in a row that differ from the last stable score
+(`stable_reads`, default 2). Details are in `refpipe/scorebug.py` and the README.
+
+Choices made, and why:
+
+- **Read every sampled frame, not only kept ones.** dHash at 64x64 barely moves when
+  one digit changes, so dedup would drop the very frames that show a goal. The read is a
+  112x44 crop and costs far less than the detector.
+- **An unreadable frame or a stream gap breaks the run.** Two reads either side of a
+  missing segment aren't consecutive.
+- **The first stable score is a baseline.** A stream that starts at 2-1 shouldn't fire
+  a goal for 2-1.
+- **A jump fires once, for the score shown.** 0-0 straight to 2-0 makes the 2-0 goal;
+  the feed covers the 1-0 goal in between.
+- **A score that goes down is a correction, not a goal.** It updates the stable score
+  and fires nothing; the goal event already made stays, since retracting events is a
+  later phase.
+- **The default stays `labels`.** The only layout is the synthetic bug, so turning the
+  reader on for real footage now would just error on the frame size. It becomes the
+  default once a real layout and OCR engine exist.
+- **The reader is scored on its own** (`scorebug.jsonl`, report section "Score-bug
+  reader"), because a feed goal has the same event ID and hides a reader miss in the
+  goal numbers. A reader goal matches a label when the score agrees and it comes within
+  1 s after `score_bug_change_ms`.
+
+Measured with `python -m livecart.bench.harness.sweep --preset scorebug` on two
+synthetic sports streams (60 s and 120 s, 9 goals, 1,440 sampled frames). The misread
+rows corrupt 2% of reads with a seeded knob (`misread_ppm: 20000`): a wrong digit for
+one team, or unreadable.
+
+| Config | Bug changes read | False bug changes | False goal events | Latest read after the change, ms |
+| --- | --- | --- | --- | --- |
+| Labels (P0) | n/a | n/a | 0 | n/a |
+| **Reader, 2 reads (default)** | **9 of 9** | **0** | **0** | **240** |
+| Reader, 2% misreads, 1 read | 9 of 9 | 19 | 12 | 120 |
+| Reader, 2% misreads, 2 reads | 9 of 9 | 0 | 0 | 480 |
+| Reader, 2% misreads, 3 reads | 9 of 9 | 0 | 0 | 640 |
+
+With no corruption every read was clean (0 unreadable of 1,440). One read per change
+lets every misread through as a goal; two reads stop all of them for about 120 ms more
+wait at 8 fps, and three add another 125 ms or so for no gain here. Real bugs animate,
+get covered by replays and dim during transitions, so the rule should be checked again
+on real footage, with the misread rate measured instead of assumed.
+

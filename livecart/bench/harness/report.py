@@ -16,6 +16,12 @@ How products are scored (inferred; the blueprint gives no matching rule):
   appearances.
 Goals are scored by event_id: every stood goal label has exactly one expected id
 (blueprint 2.2); a RESOLVED goal event with any other id is a false goal.
+
+The score-bug reader is scored on its own, from scorebug.jsonl, because a goal the
+feed announces first gets the same event_id and would hide a miss. Every label whose
+bug changed (`score_bug_change_ms` set) is expected once; a reader goal matches it
+when the stream and score_after agree and it came 0 to BUG_MATCH_MS after the change.
+A reader goal that matches no label is a false score change.
 """
 from __future__ import annotations
 
@@ -28,6 +34,29 @@ from ..common import canonical, ids
 from ..common.clock import TURBO, parse_speed
 
 LATE_THRESHOLD_MS = 250  # media time; at 10x with 10 ms polls the timing noise is about 100 ms
+BUG_MATCH_MS = 1000  # a reader goal may come this long after the labeled bug change
+
+
+def score_bug(changes: list[dict], goals: list[dict], match_ms: int = BUG_MATCH_MS) -> dict:
+    """Reader goals in scorebug.jsonl against the labels' score-bug changes."""
+    expected = sorted((g for g in goals if g["score_bug_change_ms"] is not None
+                       and g["score_after"] != g["score_before"]),
+                      key=lambda g: (g["recording_id"], g["score_bug_change_ms"], g["label_id"]))
+    matched: set[str] = set()
+    lags, false = [], 0
+    for c in (c for c in changes if c["kind"] == "goal"):
+        hit = next((g for g in expected if g["label_id"] not in matched and g["recording_id"] == c["stream"]
+                    and g["score_after"] == c["score_after"]
+                    and 0 <= c["media_ms"] - g["score_bug_change_ms"] <= match_ms), None)
+        if hit is None:
+            false += 1
+        else:
+            matched.add(hit["label_id"])
+            lags.append(c["media_ms"] - hit["score_bug_change_ms"])
+    return {"changes": len(expected), "found": len(matched), "recall": _ratio(len(matched), len(expected)),
+            "false_changes": false, "corrections": sum(c["kind"] == "correction" for c in changes),
+            "lag_ms_p50": sorted(lags)[(len(lags) - 1) // 2] if lags else None,
+            "lag_ms_max": max(lags) if lags else None}
 
 
 def _pct(values: list[int], q: float) -> float | None:
@@ -239,6 +268,8 @@ def build_report(run_dir: Path, recordings: list[Path], labels_dir: Path, mode: 
                    "not_observable": sum(f["seen"] is None for f in all_faults)},
         "products": score_products(transitions, products, bucket_ms),
         "goals": score_goals(transitions, goals),
+        "score_bug": (score_bug(canonical.read_jsonl(run_dir / "scorebug.jsonl"), goals)
+                      if (run_dir / "scorebug.jsonl").exists() else None),
         "latency": stage_latency(spans),
         "coverage": coverage(recordings, products, goals),
     }
@@ -298,7 +329,14 @@ def render_md(r: dict) -> str:
     lines.append(f"| **all** | {t['units']} | {_fmt(t['recall'])} | {t['resolved']} | {_fmt(t['precision'])} |")
     g = r["goals"]
     lines += ["", "## Goals", "", f"{g['found']} of {g['goals']} goals found (recall {_fmt(g['recall'])}), "
-              f"{g['false_goals']} false goals.", "", "## Stage latency (wall clock)", "",
+              f"{g['false_goals']} false goals.", ""]
+    b = r.get("score_bug")
+    if b:
+        lines += ["## Score-bug reader", "", f"{b['found']} of {b['changes']} score changes read (recall "
+                  f"{_fmt(b['recall'])}), {b['false_changes']} false score changes, {b['corrections']} corrections. "
+                  f"Read {_fmt(b['lag_ms_p50'])} ms after the bug changed (p50), {_fmt(b['lag_ms_max'])} ms at most.",
+                  ""]
+    lines += ["## Stage latency (wall clock)", "",
               "| Stage | Count | p50 ms | p95 ms | Max ms |", "| --- | --- | --- | --- | --- |"]
     lines += [f"| {st} | {v['count']} | {_fmt(v['p50_ms'])} | {_fmt(v['p95_ms'])} | {_fmt(v['max_ms'])} |"
               for st, v in r["latency"].items()]

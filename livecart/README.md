@@ -24,7 +24,7 @@ livecart/
     replay/serve/          re-streamer: recordings as live HLS, chat, feed and faults
     replay/record/         recorder: a live stream's segments, chat and feed into the corpus
     replay/corpus/         rights ledger and corpus manifest
-    harness/refpipe/       reference pipeline: sampler, dedup, oracle, vote, event state machine
+    harness/refpipe/       reference pipeline: sampler, dedup, oracle, score-bug reader, vote, event state machine
     harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
     harness/report.py      report.json and report.md for one run
     harness/check.py       determinism checker: N runs, first differing line and frame
@@ -39,8 +39,8 @@ about 300 hours under the rights ledger and labeling it with the tools below.
 
 P1 (ingest and stage 1) has started on the parts that need neither a GPU nor real
 footage; [`docs/livecart-p1-plan.md`](../docs/livecart-p1-plan.md) lists every P1 piece,
-what can be built now and what waits. In so far: the dedup hold (below) and the config
-sweep.
+what can be built now and what waits. In so far: the dedup hold, the config sweep and
+the score-bug reader (all below).
 
 ## Rules every file follows
 
@@ -285,15 +285,18 @@ What it does, in order:
 5. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops,
    across 2 shots or 300 ms. Then the SKU gate, which always passes with the oracle.
 6. **Goals**: the feed's goal message and the score bug changing both fire; the
-   content-addressed event ID makes them one event.
+   content-addressed event ID makes them one event. By default the score changes come
+   from the labels; with `score_bug.source: "reader"` the pipeline reads the bug from
+   the video instead (below).
 7. **Events**: an SQLite state machine where every move is a conditional
    `UPDATE … WHERE state = expected RETURNING`, so repeats are no-ops. P0 stops at
    RESOLVED, EXPIRED (3 s after creation without a vote) or REJECTED. `oracle.storm`
    repeats every create and move N times to prove that.
 
 It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
-`frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream) and
-`trace.jsonl` (wall-clock timings, below).
+`frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream),
+`trace.jsonl` (wall-clock timings, below) and, with the score-bug reader on,
+`scorebug.jsonl` (every new stable score it read).
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
 at turbo or 10x, and with the same fault schedule either way.
 
@@ -317,6 +320,34 @@ resolve:
 python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
 python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 ```
+
+### Score-bug reader
+
+With `"score_bug": {"source": "reader"}` the pipeline reads the score from the video
+(blueprint 3.4) instead of taking score changes from the labels. On every sampled
+frame, kept or not (dHash at 64x64 doesn't see one digit change), it decodes the bug's
+region at full resolution, reads both scores and applies the stable-read rule: a
+change counts after `stable_reads` (default 2) identical reads in a row that differ
+from the last stable score. An unreadable frame or a gap in the stream breaks the run.
+The stream's first stable score is a baseline; a change where neither score went down
+fires `score_changed`; one where a score went down (a disallowed goal) is recorded as a
+correction and fires nothing. Each new stable score goes to `scorebug.jsonl`, and the
+report scores those against the labels' `score_bug_change_ms`, since the feed fires the
+same event ID and would hide a miss in the goal numbers.
+
+The only layout so far is `synth_sevenseg`, the synthetic stream's bug; a recording of
+another size is an error rather than silently unread. Real broadcasts need a layout per
+broadcaster and a real OCR engine, so the default stays `labels` until there's footage.
+`seed` and `misread_ppm` corrupt a share of reads, to show what the rule is for:
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset scorebug --out /tmp/sweep
+```
+
+On two synthetic sports streams (60 s and 120 s, 9 goals) the reader reads all 9
+changes with no false ones, 120 to 240 ms after the bug changes. With 2% of reads
+corrupted, one read per change gives 19 false score changes (12 false goal events);
+two or three reads give none.
 
 The tests use `min_box_short_side_px: 48` because the synthetic boxes can be as small as 60 px;
 the default 96 is set for a real detector.
@@ -343,7 +374,8 @@ python -m livecart.bench.harness.report /tmp/run --recordings /tmp/rec --labels 
 checker made the run, the replay speed achieved and the worst lag per stream, late
 segments (arriving 250 ms or more of media time behind the pace) and stalls, each
 injected fault and whether the client saw it, product recall and precision per class,
-goal recall and false goals, stage latency (p50, p95, max) and corpus coverage.
+goal recall and false goals, what the score-bug reader read when it was on, stage
+latency (p50, p95, max) and corpus coverage.
 
 Scoring: a ground-truth unit is one SKU in one recording in one 10-minute bucket (the same unit an event ID uses). A RESOLVED
 event is a true positive when an appearance of its SKU covers its creation time, and a unit

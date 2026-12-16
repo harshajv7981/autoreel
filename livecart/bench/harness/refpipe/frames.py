@@ -22,7 +22,6 @@ from fractions import Fraction
 import numpy as np
 
 SIZE = 64
-FRAME_BYTES = SIZE * SIZE
 _TB = re.compile(r"config in time_base: (\d+)/(\d+)")
 _PTS = re.compile(r"\bn:\s*(\d+)\s+pts:\s*(-?\d+)")
 # dHash grid: 9 columns by 8 rows of block means over the 64x64 image
@@ -34,27 +33,37 @@ class DecodeError(RuntimeError):
     pass
 
 
-def decode_segment(data: bytes, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
-    """[(ms from the segment's first frame, 64x64 uint8 luma)] in presentation order."""
+def _decode(data: bytes, vf: str, w: int, h: int, ffmpeg: str) -> list[tuple[int, np.ndarray]]:
     cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-threads", "1",
            "-fflags", "+bitexact", "-flags", "+bitexact", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0",
-           "-vf", f"format=gray,scale={SIZE}:{SIZE}:flags=area+accurate_rnd+bitexact,showinfo",
-           "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
+           "-vf", f"{vf},showinfo", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
     proc = subprocess.run(cmd, input=data, capture_output=True)
     err = proc.stderr.decode("utf-8", errors="replace")
     if proc.returncode != 0:
         raise DecodeError(f"ffmpeg failed ({proc.returncode}): {err[-2000:]}")
     tb = _TB.search(err)
     pts = [int(m.group(2)) for m in _PTS.finditer(err)]
-    if tb is None or len(proc.stdout) != len(pts) * FRAME_BYTES:
+    if tb is None or len(proc.stdout) != len(pts) * w * h:
         raise DecodeError(f"decoded {len(proc.stdout)} bytes for {len(pts)} frames")
     if not pts:
         return []
     base = Fraction(int(tb.group(1)), int(tb.group(2)))
     first = min(pts)
-    frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), SIZE, SIZE)
+    frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), h, w)
     out = [(round((p - first) * base * 1000), frames[i]) for i, p in enumerate(pts)]
     return sorted(out, key=lambda f: f[0])
+
+
+def decode_segment(data: bytes, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
+    """[(ms from the segment's first frame, 64x64 uint8 luma)] in presentation order."""
+    return _decode(data, f"format=gray,scale={SIZE}:{SIZE}:flags=area+accurate_rnd+bitexact", SIZE, SIZE, ffmpeg)
+
+
+def decode_crop(data: bytes, box: tuple[int, int, int, int], ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
+    """Like decode_segment, but one region (x, y, w, h) of each frame at full
+    resolution, unscaled: the score bug's digits are too small to read at 64x64."""
+    x, y, w, h = box
+    return _decode(data, f"crop={w}:{h}:{x}:{y}:exact=1,format=gray", w, h, ffmpeg)
 
 
 def dhash64(luma: np.ndarray) -> int:
