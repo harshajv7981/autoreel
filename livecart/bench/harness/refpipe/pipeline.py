@@ -17,7 +17,8 @@ Outputs (in out_dir):
   mismatch shows whether decoding and sampling or the logic diverged. With the dedup
   hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
   so a logic change can show here too; run with -1 to separate the two
-- summary.json: counts per stream (segments, frames, events by final state)
+- summary.json: counts per stream (segments, frames, events by final state; with
+  the IoU tracker, tracks made and how they compare with the labels)
 - scorebug.jsonl: with the reader on, one line per new stable score (canonical
   JSON, not hashed: the goals it fired are in the log, but a goal the feed already
   announced makes no new transition)
@@ -50,6 +51,7 @@ from .events import EventStore
 from .frames import Sampler, decode_crop, decode_segment
 from .oracle import GoalTrigger, Oracle, goal_triggers
 from .segments import Segment, disk_segments, http_segments
+from .tracker import IouTracker
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -155,6 +157,12 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
         bug_q = deque(t for t in triggers if t.source == "score_changed")
     score_changes: list[dict] = []
     tracks: dict[tuple[str, int], Track] = {}
+    iou = cfg["tracker"]["kind"] == "iou"
+    trk = cfg["tracker"]
+    tracker = (IouTracker(trk["iou_min_ppm"], trk["max_age_ms"], trk["max_speed_px_s"], manifest["width"],
+                          manifest["height"]) if iou else None)
+    label_tracks: dict[str, set[int]] = {}  # with the IoU tracker: label -> track IDs it got
+    track_labels: dict[int, set[str]] = {}  # and track ID -> labels in it
     epoch = 0
     frames: list[dict] = []
     counts: Counter = Counter()
@@ -200,14 +208,25 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             return
         frames.append({"stream": stream, "media_ms": s.media_ms, "dhash": f"{s.dhash:016x}", "cut": s.cut,
                        "shot": s.shot, "epoch": epoch, "held": s.held})
-        for det in oracle.detect(s.media_ms):
+        dets = oracle.detect(s.media_ms)
+        if tracker is not None:
+            if s.cut and trk["reset_at_cut"]:
+                tracker.reset()
+            tids = tracker.update(s.media_ms, [(d.cls, d.box) for d in dets])
+            for d, tid in zip(dets, tids, strict=True):
+                label_tracks.setdefault(d.label_id, set()).add(tid)
+                track_labels.setdefault(tid, set()).add(d.label_id)
+            keys = [f"t{tid}" for tid in tids]
+        else:
+            keys = [d.label_id for d in dets]
+        for det, key in zip(dets, keys, strict=True):
             counts["detections"] += 1
             x, y, w, h = det.box
             if (det.sku_id is None or det.truncated or det.occluded or det.blurred
                     or min(w, h) < cfg["min_box_short_side_px"]):
                 continue
             counts["qualified_crops"] += 1
-            tr = tracks.setdefault((det.label_id, epoch), Track(deque(maxlen=vote["window"])))
+            tr = tracks.setdefault((key, epoch), Track(deque(maxlen=vote["window"])))
             if det.sku_id not in tr.first_ms:
                 tr.first_ms[det.sku_id] = s.media_ms
                 eid = ids.product_event_id(stream, det.sku_id, s.media_ms, bucket)
@@ -239,12 +258,16 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             epoch += 1
             tracks.clear()
             sampler.reset_after_gap()
+            if tracker is not None:
+                tracker.reset()
             if reading:
                 stable.gap()
         if seg.status == "repeat":
             continue
         if seg.data is None:
             sampler.reset_after_gap()
+            if tracker is not None:
+                tracker.reset()
             if reading:
                 stable.gap()
             continue
@@ -279,6 +302,11 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 on_frame(s, change)
     advance(None)
 
+    if tracker is not None:
+        # fragments: extra tracks a label was split into; merges: extra labels a track joined
+        counts["tracks"] = len(track_labels)
+        counts["track_fragments"] = sum(len(v) - 1 for v in label_tracks.values())
+        counts["track_merges"] = sum(len(v) - 1 for v in track_labels.values())
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
