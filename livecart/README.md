@@ -275,11 +275,12 @@ What it does, in order:
    ad breaks and repeated segments, retries a stall, and counts a segment as missing after
    three 404s. A discontinuity starts a new track epoch.
 2. **Frames**: each segment is decoded by ffmpeg to 64x64 grey with bit-exact flags, timed
-   from the segment's start plus the frame's own timestamp.
+   from the segment's start plus the frame's own timestamp. The colour cut detector
+   (default) also takes 64x64 RGB from the same decode.
 3. **Sampling**: 4 fps for gear, 8 fps for sports, by presentation time. A sampled frame
    is kept after a cut, or when its dHash is more than 6 bits from the last kept frame,
    or (the P1 hold) while a product candidate is open on the stream. The cut detector is
-   a plain luma difference standing in for TransNetV2.
+   a plain pixel difference standing in for TransNetV2: luma, plus colour since P1 (below).
 4. **Oracle detector**: the labelled boxes, interpolated between keyframes, with seeded
    drop, jitter and same-class SKU swap knobs.
 5. **Tracker**: by default each detection's track is its label ID; with
@@ -322,6 +323,33 @@ resolve:
 python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
 python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 ```
+
+### Cut detector
+
+A cut is when at least half the 64x64 pixels changed between two sampled frames
+(`cut_min_fraction_ppm`). P0 counted a pixel as changed when its luma moved by 3 or
+more (`cut_min_delta`), so a cut between two scenes of about the same brightness, a blue
+wall after a brown one, went unseen: 25 of the 117 cuts on the four synthetic sweep
+streams. A missed cut leaves the shot count, the vote's 2-shot rule and the tracker's
+reset at a cut wrong.
+
+Since P1, `"cut_detector": "colour"` (default) also counts a pixel as changed when any
+of its RGB channels moved by `cut_colour_min_delta` (default 12), so it finds every cut
+the luma one finds plus the equal-brightness ones. The RGB frames come from the same
+ffmpeg decode as the grey ones (`decode_segment_colour`: the filter graph splits the
+frames to two pipes), and the grey frames stay byte for byte the same, so dHash and
+dedup don't change. That costs about 20% more decode time, about 10% on a whole run.
+`"cut_detector": "luma"` is the P0 behaviour. `summary.json` counts the cuts per stream.
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset cuts --out /tmp/sweep
+```
+
+On synthetic streams the sweep also scores the cuts against the generator's own shot
+list (`synth.generate.cut_times_ms`; the labels don't carry cuts): a detected cut is
+true when it comes under 500 ms after a real one. The synthetic stream has no fades,
+flashes or camera moves, so it can't show false cuts; TransNetV2 on real footage is
+the real test.
 
 ### IoU tracker
 

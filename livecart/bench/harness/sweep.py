@@ -3,6 +3,7 @@ recordings and compare what each costs and finds.
 
     python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
     python -m livecart.bench.harness.sweep --synthetic --preset scorebug --out /tmp/sweep
+    python -m livecart.bench.harness.sweep --synthetic --preset cuts --out /tmp/sweep
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --preset dedup --out DIR
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 
@@ -10,8 +11,10 @@ Every config is a partial override of refpipe's defaults (refpipe/config.py), li
 --config for the pipeline itself. For each one it reports, per stream and in total:
 sampled and kept frames (what the detector would run on), frames kept only by the
 hold, product events resolved and expired, product recall and precision, goals found,
-the media time from a product event's first crop to RESOLVED, and, when the score-bug
-reader is on, the score changes it read, its false ones and how late it read them.
+the media time from a product event's first crop to RESOLVED, cuts detected (and, on
+synthetic streams, how many of the true cuts they found and how many were false), and,
+when the score-bug reader is on, the score changes it read, its false ones and how
+late it read them.
 
 It writes sweep.json and sweep.md, plus each run's own folder. Runs read from disk,
 so the numbers are exact and repeatable; this is for choosing settings, not for
@@ -24,6 +27,7 @@ import json
 from pathlib import Path
 
 from ..common import canonical, ids
+from ..replay.synth.generate import cut_times_ms
 from . import report as R
 from .refpipe import pipeline as P
 from .refpipe.config import make_config
@@ -46,6 +50,15 @@ PRESETS: dict[str, dict[str, dict]] = {
         "misread_2_reads": {"score_bug": {"source": "reader", "stable_reads": 2, "misread_ppm": 20_000}},
         "misread_3_reads": {"score_bug": {"source": "reader", "stable_reads": 3, "misread_ppm": 20_000}},
     },
+    # P1: the colour cut detector against luma alone (P0), and its threshold
+    "cuts": {
+        "luma": {"cut_detector": "luma"},
+        "colour": {"cut_detector": "colour"},
+        "colour_delta_6": {"cut_detector": "colour", "cut_colour_min_delta": 6},
+        "colour_delta_20": {"cut_detector": "colour", "cut_colour_min_delta": 20},
+        "colour_delta_30": {"cut_detector": "colour", "cut_colour_min_delta": 30},
+        "luma_delta_1": {"cut_detector": "luma", "cut_min_delta": 1},
+    },
     # P1: tracking from the boxes instead of the oracle's label IDs, clean and with the
     # oracle's noise (boxes jittered by up to 8 px, 20% of detections dropped)
     "tracker": {
@@ -59,6 +72,40 @@ PRESETS: dict[str, dict[str, dict]] = {
         "iou_noisy": {"tracker": {"kind": "iou"}, "oracle": {"jitter_px": 8, "drop_ppm": 200_000}},
     },
 }
+
+CUT_MATCH_MS = 500  # a detected cut is true when it comes this soon after a true cut
+
+
+def score_cuts(detected: list[int], truth: list[int]) -> dict:
+    """Detected cut times against true ones: a detected cut finds the latest true cut
+    at or before it if that is under CUT_MATCH_MS earlier and not already found; any
+    other detected cut is false."""
+    found: set[int] = set()
+    false = 0
+    for ms in sorted(detected):
+        before = [t for t in truth if t <= ms]
+        if before and ms - before[-1] < CUT_MATCH_MS and before[-1] not in found:
+            found.add(before[-1])
+        else:
+            false += 1
+    return {"cuts_found": len(found), "cut_truth": len(truth), "false_cuts": false}
+
+
+def _cut_scores(run_dir: Path, recordings: list[Path]) -> dict[str, dict]:
+    """Per stream, the cut scores for synthetic recordings (None values otherwise)."""
+    detected: dict[str, list[int]] = {}
+    for f in canonical.read_jsonl(run_dir / "frames.jsonl"):
+        if f["cut"]:
+            detected.setdefault(f["stream"], []).append(f["media_ms"])
+    out = {}
+    for rec in recordings:
+        manifest = json.loads((Path(rec) / "manifest.json").read_bytes())
+        truth = cut_times_ms(manifest)
+        rid = manifest["recording_id"]
+        out[rid] = (score_cuts(detected.get(rid, []), truth) if truth is not None
+                    else {"cuts_found": None, "cut_truth": None, "false_cuts": None})
+    return out
+
 
 SYNTH_DEFAULTS = {"min_box_short_side_px": 48}  # synthetic boxes can be as small as 60 px
 
@@ -106,6 +153,7 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
         "sampled_frames": sum(s.get("sampled_frames", 0) for s in summary.values()),
         "kept_frames": sum(s.get("kept_frames", 0) for s in summary.values()),
         "held_frames": sum(s.get("held_frames", 0) for s in summary.values()),
+        "cuts": _sum_or_none(summary, "cuts"),
         "product_events": len(final),
         "resolved": sum(v == "RESOLVED" for v in final.values()),
         "expired": sum(v == "EXPIRED" for v in final.values()),
@@ -134,7 +182,14 @@ def run_sweep(recordings: list[Path], labels: Path, out: Path, configs: dict[str
             rid = json.loads((Path(rec) / "manifest.json").read_bytes())["recording_id"]
             # score each stream on its own events: re-run the scorer on a filtered log
             per_stream[rid] = _measure_stream(run_dir, labels, rid)
-        rows[name] = {"override": override, "total": measure(run_dir, labels), "streams": per_stream}
+        total = measure(run_dir, labels)
+        cuts = _cut_scores(run_dir, recordings)
+        for rid, c in cuts.items():
+            per_stream[rid].update(c)
+        for key in ("cuts_found", "cut_truth", "false_cuts"):
+            vals = [c[key] for c in cuts.values() if c[key] is not None]
+            total[key] = sum(vals) if vals else None
+        rows[name] = {"override": override, "total": total, "streams": per_stream}
     result = {"recordings": [json.loads((Path(r) / "manifest.json").read_bytes())["recording_id"]
                              for r in recordings], "base": base or {}, "configs": rows}
     # not hashed, so it may hold floats (recall, precision)
@@ -165,7 +220,8 @@ def _fmt(v) -> str:
     return f"{v:.3f}" if isinstance(v, float) else str(v)
 
 
-COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("resolved", "Resolved"), ("expired", "Expired"),
+COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("cuts", "Cuts"), ("cuts_found", "True cuts found"),
+           ("cut_truth", "True cuts"), ("false_cuts", "False cuts"), ("resolved", "Resolved"), ("expired", "Expired"),
            ("recall", "Recall"), ("precision", "Precision"), ("resolve_ms_p50", "First crop to RESOLVED p50 ms"),
            ("resolve_ms_max", "max ms"), ("goals_found", "Goals"), ("false_goals", "False goals"),
            ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms"),
@@ -183,7 +239,9 @@ def render_md(result: dict) -> str:
         t = row["total"]
         lines.append(f"| {name} | {t['sampled_frames']} | " + " | ".join(_fmt(t[k]) for k, _ in cols) + " |")
     lines += ["", "Kept frames are the ones the detector would run on. Held frames were kept only because a "
-              "product candidate was open. Recall and precision are per SKU per 10-minute bucket, as in report.md. "
+              "product candidate was open. Cuts are the cuts detected; on synthetic streams a detected cut is true "
+              "when it comes under 500 ms after a cut the generator made, and False cuts counts the rest. Recall and "
+              "precision are per SKU per 10-minute bucket, as in report.md. "
               "Goals counts goal events against stood goal labels (the feed fires them too); the bug columns count "
               "only what the score-bug reader read. Track fragments are extra tracks a labeled appearance was split "
               "into, track merges extra appearances a track took in (IoU tracker only). A column is left out when no "
