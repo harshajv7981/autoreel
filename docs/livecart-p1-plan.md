@@ -21,9 +21,9 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | # | Piece (blueprint section) | Build and test now on CPU | Waits on a GPU | Waits on real footage or labels |
 | --- | --- | --- | --- | --- |
 | 1 | **Dedup hold** (3.3, 3.6) | Done (PR 12): keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
-| 2 | **Cut detector** (3.3) | A colour-aware stand-in: the luma-only one misses cuts between backgrounds of equal brightness (2 of 7 on one synthetic stream) | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
+| 2 | **Cut detector** (3.3) | Done in this PR: a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
 | 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
-| 4 | **Tracker** (3.4) | Done in this PR: an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
+| 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
 | 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; the synthetic chat already bursts after goals and new products | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
@@ -31,7 +31,7 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1 and 3 (done), 4 (this PR), then 2, 6, 5, 8, 7. The score-bug
+Suggested order for the CPU half: 1, 3 and 4 (done), 2 (this PR), then 6, 5, 8, 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -185,3 +185,50 @@ event logs differ only in which track ID carried each vote. On synthetic data, w
 products never overlap within a shot, the tracker can't change the outcome; the
 splits and merges columns are what to watch on real footage, where products cross,
 get covered and change size.
+
+## Piece 2: the cut detector
+
+The P0 cut detector counts a pixel as changed when its luma moves by 3 or more, and
+calls a cut when half the 64x64 pixels changed. The synthetic backgrounds are six
+colours whose luma is within a few levels of each other, so a cut from one to another
+can change almost no pixel's luma: at some cuts not a single pixel did. With
+`"cut_detector": "colour"` (now the default) a pixel also counts as changed when any
+RGB channel moves by 12 or more. Details are in `refpipe/frames.py` and the README.
+
+Choices made, and why:
+
+- **Colour adds to luma, it doesn't replace it.** Every cut the P0 detector finds is
+  still found, so nothing it relied on gets worse.
+- **One decode for both.** A second ffmpeg decode for the RGB frames doubled the run
+  time. Splitting the frames inside one ffmpeg filter graph to two pipes gives the same
+  grey frames byte for byte and costs about 20% more decode time (about 10% of a whole
+  run on the sweep streams).
+- **Threshold 12, not lower luma.** Dropping the luma threshold to 1 also finds every
+  cut here, but on real video a 1- or 2-level flicker in exposure across the frame
+  would then count as a cut. A colour change of 12 is well above that and well below
+  the smallest gap between two synthetic backgrounds (20).
+- **The default changes to colour.** Unlike the tracker and the score-bug reader it
+  needs nothing that only exists for the synthetic stream, and a missed cut makes the
+  shot count, the vote's 2-shot rule and the tracker's reset at a cut wrong.
+- **Cuts are scored only on synthetic streams.** The labels don't carry cuts, so the
+  sweep rebuilds the generator's shot list from the recording's profile, seed and
+  duration. Real footage needs cut labels, or TransNetV2's own test sets.
+
+Measured with `python -m livecart.bench.harness.sweep --preset cuts` on four synthetic
+streams (two sports, two gear; 4,320 sampled frames, 117 cuts).
+
+| Config | Cuts found | False cuts | Kept frames | Products resolved | Recall | Goals |
+| --- | --- | --- | --- | --- | --- | --- |
+| Luma only (P0) | 92 of 117 | 0 | 663 | 14 | 1.0 | 9 |
+| **Colour, delta 12 (default)** | **117 of 117** | **0** | **673** | **14** | **1.0** | **9** |
+| Colour, delta 6 | 117 of 117 | 0 | 673 | 14 | 1.0 | 9 |
+| Colour, delta 20 | 117 of 117 | 0 | 673 | 14 | 1.0 | 9 |
+| Colour, delta 30 | 104 of 117 | 0 | 669 | 14 | 1.0 | 9 |
+| Luma only, delta 1 | 117 of 117 | 0 | 673 | 14 | 1.0 | 9 |
+
+At a cut at least 4,001 of the 4,096 pixels change colour by 12 or more; between two
+frames of the same shot at most 612 do (a product moving), against the 2,048 a cut
+needs. The products and goals don't change, because on these streams the vote finishes
+inside one shot either way; the 10 extra kept frames are the newly found cuts. The
+synthetic stream has no fades, flashes or camera moves, so it can't show false cuts;
+that waits on TransNetV2 and real footage.

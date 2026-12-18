@@ -16,8 +16,16 @@ DEFAULT_CONFIG: dict = {
     # so a still product can collect its votes before the TTL. 0 keeps every sampled
     # frame while a candidate is open; -1 turns the hold off (P0 behaviour).
     "dedup_hold_ms": 0,
-    "cut_min_delta": 3,  # luma levels a pixel must change by to count toward a cut
-    "cut_min_fraction_ppm": 500_000,  # share of the 64x64 pixels that must change
+    # 3.3 cut detector, a stand-in for TransNetV2: a cut is when at least
+    # cut_min_fraction_ppm of the 64x64 pixels changed. "luma" (P0) counts a pixel as
+    # changed when its luma moved by cut_min_delta; "colour" (P1, frames.py) also when
+    # any RGB channel moved by cut_colour_min_delta, so cuts between scenes of the same
+    # brightness are found too. The RGB frames come from the same decode, at about
+    # 20% more decode time.
+    "cut_detector": "colour",
+    "cut_min_delta": 3,
+    "cut_colour_min_delta": 12,
+    "cut_min_fraction_ppm": 500_000,
     "min_box_short_side_px": 96,  # 3.4 qualification
     # 3.4 tracker. kind "labels" tracks by the oracle's label IDs (P0); "iou" gives
     # each detection a track of its own making from the boxes (P1, tracker.py): same
@@ -58,6 +66,10 @@ def make_config(override: dict | None = None) -> dict:
     cfg = _merge(DEFAULT_CONFIG, override or {})
     if cfg["dedup_hold_ms"] < -1:
         raise ValueError("dedup_hold_ms must be -1 (off), 0 or more")
+    if cfg["cut_detector"] not in ("luma", "colour"):
+        raise ValueError('cut_detector must be "luma" or "colour"')
+    if not 1 <= cfg["cut_colour_min_delta"] <= 255:
+        raise ValueError("cut_colour_min_delta must be 1 to 255")
     trk = cfg["tracker"]
     if trk["kind"] not in ("labels", "iou"):
         raise ValueError('tracker.kind must be "labels" or "iou"')

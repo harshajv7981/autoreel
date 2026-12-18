@@ -17,7 +17,7 @@ Outputs (in out_dir):
   mismatch shows whether decoding and sampling or the logic diverged. With the dedup
   hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
   so a logic change can show here too; run with -1 to separate the two
-- summary.json: counts per stream (segments, frames, events by final state; with
+- summary.json: counts per stream (segments, frames, cuts, events by final state; with
   the IoU tracker, tracks made and how they compare with the labels)
 - scorebug.jsonl: with the reader on, one line per new stable score (canonical
   JSON, not hashed: the goals it fired are in the log, but a goal the feed already
@@ -48,7 +48,7 @@ from ..trace import NullTracer, Tracer
 from . import scorebug
 from .config import config_sha256
 from .events import EventStore
-from .frames import Sampler, decode_crop, decode_segment
+from .frames import Sampler, decode_crop, decode_segment, decode_segment_colour
 from .oracle import GoalTrigger, Oracle, goal_triggers
 from .segments import Segment, disk_segments, http_segments
 from .tracker import IouTracker
@@ -140,8 +140,10 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     ttl = cfg["candidate_ttl_ms"]
     hold_ms = cfg["dedup_hold_ms"]
     bucket = cfg["event_bucket_ms"]
+    colour = cfg["cut_detector"] == "colour"
     sampler = Sampler(cfg["sample_fps"][manifest["category"]], cfg["dhash_max_hamming"],
-                      cfg["cut_min_delta"], cfg["cut_min_fraction_ppm"])
+                      cfg["cut_min_delta"], cfg["cut_min_fraction_ppm"],
+                      cfg["cut_colour_min_delta"] if colour else None)
     oracle = Oracle(products, manifest["width"], manifest["height"], cfg["oracle"])
     store = EventStore(stream)
     triggers = goal_triggers(goals, feed)
@@ -272,7 +274,12 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 stable.gap()
             continue
         with tracer.span(stream, "decode", seg.index):
-            decoded = decode_segment(seg.data)
+            if colour:
+                both = decode_segment_colour(seg.data)
+                decoded = [(ms, luma) for ms, luma, _ in both]
+                rgbs: list | None = [rgb for _, _, rgb in both]
+            else:
+                decoded, rgbs = decode_segment(seg.data), None
             crops = decode_crop(seg.data, layout.crop) if reading else None
         if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
             raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
@@ -288,10 +295,11 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 # only candidates that are still open now
                 advance(media_ms)
                 hold = hold_ms if hold_ms >= 0 and store.has_open_candidate() else None
-                s = sampler.feed(media_ms, luma, hold)
+                s = sampler.feed(media_ms, luma, hold, rgbs[i] if rgbs is not None else None)
                 counts["sampled_frames"] += 1
                 counts["kept_frames"] += s.keep
                 counts["held_frames"] += s.held
+                counts["cuts"] += s.cut
                 change = None
                 if reading:
                     read = scorebug.read_score(layout, crops[i][1])

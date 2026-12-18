@@ -218,6 +218,22 @@ def build_timeline(profile: str, seed: int, duration_s: int) -> Timeline:
     return tl
 
 
+def cut_times_ms(manifest: dict) -> list[int] | None:
+    """Media ms of every hard cut (the first frame of each shot after the first) in a
+    synthetic recording, rebuilt from the profile, seed and duration its manifest
+    names; None for any other recording. The labels don't carry cuts, so this is the
+    cut detector's ground truth on synthetic streams."""
+    rid = manifest.get("recording_id", "")
+    prefix = f"synth_{manifest.get('category')}_s"
+    if manifest.get("source", {}).get("kind") != "synthetic" or not rid.startswith(prefix):
+        return None
+    seed = rid[len(prefix):]
+    if not seed.isdigit():
+        return None
+    tl = build_timeline(manifest["category"], int(seed), manifest["duration_ms"] // 1000)
+    return [first * FRAME_MS for first, _last, _bg in tl.shots[1:]]
+
+
 def render_frame(tl: Timeline, f: int, active: list) -> np.ndarray:
     frame = np.empty((HEIGHT, WIDTH, 3), dtype=np.uint8)
     frame[:, :] = tl.shot_at(f)[2]
