@@ -17,8 +17,11 @@ Outputs (in out_dir):
   mismatch shows whether decoding and sampling or the logic diverged. With the dedup
   hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
   so a logic change can show here too; run with -1 to separate the two
-- summary.json: counts per stream (segments, frames, cuts, events by final state; with
-  the IoU tracker, tracks made and how they compare with the labels)
+- summary.json: counts per stream (segments, frames, cuts, events by final state, chat
+  messages and surges; with the IoU tracker, tracks made and how they compare with the
+  labels)
+- surges.jsonl: with chat_surge.enabled, one line per chat surge found in chat.jsonl
+  (chat.py; canonical JSON, not hashed: a surge moves no event yet)
 - scorebug.jsonl: with the reader on, one line per new stable score (canonical
   JSON, not hashed: the goals it fired are in the log, but a goal the feed already
   announced makes no new transition)
@@ -46,6 +49,7 @@ from pathlib import Path
 from ...common import canonical, ids, schemas
 from ..trace import NullTracer, Tracer
 from . import scorebug
+from .chat import run_chat
 from .config import config_sha256
 from .events import EventStore
 from .frames import Sampler, decode_crop, decode_segment, decode_segment_colour
@@ -78,6 +82,7 @@ class StreamResult:
     frames: list[dict]
     summary: dict
     score_changes: list[dict] = field(default_factory=list)  # scorebug.jsonl lines (reader only)
+    surges: list[dict] = field(default_factory=list)  # surges.jsonl lines (chat surge on)
     client: list[dict] = field(default_factory=list)  # per-entry arrival, lag, 404s, 503s (wall clock)
     max_queue: int = 0
 
@@ -310,6 +315,21 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                 on_frame(s, change)
     advance(None)
 
+    surges: list[dict] = []
+    if cfg["chat_surge"]["enabled"] and (rec_dir / "chat.jsonl").exists():
+        # chat moves no event yet, so it runs after the video; it is causal all the same
+        chat = canonical.read_jsonl(rec_dir / "chat.jsonl")
+        end_ms = max([manifest["duration_ms"]] + [m["received_media_ms"] + 1 for m in chat])
+        det = run_chat(chat, cfg["chat_surge"], manifest["category"], end_ms)
+        counts["chat_messages"] = det.messages
+        counts["chat_messages_in_cooldown"] = det.skipped
+        counts["chat_lexicon_hits"] = det.lexicon_hits
+        counts["chat_burst_bins"] = det.burst_bins
+        counts["chat_surges"] = len(det.surges)
+        surges = [{"stream": stream, "start_ms": s.start_ms, "end_ms": s.end_ms, "messages": s.messages,
+                   "lexicon_hits": s.lexicon_hits, "peak_rate_z_milli": s.peak_rate_z_milli,
+                   "peak_lexicon_z_milli": s.peak_lexicon_z_milli} for s in det.surges]
+
     if tracker is not None:
         # fragments: extra tracks a label was split into; merges: extra labels a track joined
         counts["tracks"] = len(track_labels)
@@ -318,7 +338,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
-    return StreamResult(stream, store.log, frames, summary, score_changes, client, depth[0])
+    return StreamResult(stream, store.log, frames, summary, score_changes, surges, client, depth[0])
 
 
 def code_version(root: Path = REPO_ROOT) -> str:
@@ -408,6 +428,11 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
         schemas.validate("score_change", c, where=f"score change {i}")
     if cfg["score_bug"]["source"] == "reader":
         canonical.write_jsonl(out_dir / "scorebug.jsonl", changes)
+    if cfg["chat_surge"]["enabled"]:
+        surges = sorted((s for r in results for s in r.surges), key=lambda s: (s["start_ms"], s["stream"]))
+        for i, s in enumerate(surges):
+            schemas.validate("chat_surge", s, where=f"chat surge {i}")
+        canonical.write_jsonl(out_dir / "surges.jsonl", surges)
     trace = [{"type": "run", "wall_us": wall_us, "workers": workers,
               "modes": {r.stream: ("http" if i.url else "disk") for r, i in zip(results, inputs, strict=True)},
               "max_queue": {r.stream: r.max_queue for r in results}}]
