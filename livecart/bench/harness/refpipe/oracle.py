@@ -1,9 +1,10 @@
 """Oracle detector: emits the labeled boxes visible at a frame's media time.
 
 It stands in for YOLOE + the stage-2 resolver until P1. Seeded knobs can drop
-detections, jitter boxes or swap SKUs, to test the vote and later the metrics; the
-noise for a (label, frame) pair comes from a hash, not a sequential random stream,
-so it never depends on the order frames arrive in.
+detections, jitter boxes, swap SKUs or report a low confidence (low_conf_ppm), to
+test the vote and later the metrics; the noise for a (label, frame) pair comes from
+a hash, not a sequential random stream, so it never depends on the order frames
+arrive in.
 """
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ class Detection:
     truncated: bool
     occluded: bool
     blurred: bool
+    confidence_milli: int = 1000  # LOW_CONFIDENCE for occluded labels and the low_conf_ppm knob
+
+
+LOW_CONFIDENCE = 200  # what the oracle reports for a detection a real detector would be unsure of
 
 
 def _round(x: Fraction) -> int:
@@ -84,11 +89,15 @@ class Oracle:
                 if others:
                     sku = others[noise_ppm(k["seed"], "swapto", lid, media_ms) % len(others)]
             at_edge = x <= 0 or y <= 0 or x + w >= self.w or y + h >= self.h
+            occluded = before["occluded"] or after["occluded"]
+            low = occluded or (k.get("low_conf_ppm", 0)
+                               and noise_ppm(k["seed"], "conf", lid, media_ms) < k["low_conf_ppm"])
             out.append(Detection(
                 lid, p["class"], sku, (x, y, w, h),
                 truncated=at_edge or before["truncated"] or after["truncated"],
-                occluded=before["occluded"] or after["occluded"],
+                occluded=occluded,
                 blurred=before["blurred"] or after["blurred"],
+                confidence_milli=LOW_CONFIDENCE if low else 1000,
             ))
         return out
 

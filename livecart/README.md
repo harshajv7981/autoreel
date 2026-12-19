@@ -96,6 +96,12 @@ It writes `video.mp4` (640x360, 25 fps, H.264 + AAC, a keyframe every 2 s), `cha
 `labels/goals.jsonl` and `manifest.json`. The same profile, seed and duration give the
 same bytes on the same machine and ffmpeg build.
 
+`--textured` (P1, for the qualification gates) draws the same shots, products and goals,
+but each product is a checkerboard of its colour and a darker shade (70 to 96% as bright,
+so some are nearly plain), and 40% of products are blurred for half a second to 1.5 s,
+which the labels mark as `blurred`. The recording is named `synth_{profile}_t{seed}`
+instead of `_s{seed}`.
+
 ## Packager
 
 Turns one recording into the layout every later tool reads:
@@ -286,17 +292,21 @@ What it does, in order:
    drop, jitter and same-class SKU swap knobs.
 5. **Tracker**: by default each detection's track is its label ID; with
    `tracker.kind: "iou"` the pipeline tracks from the boxes alone (below).
-6. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops, in one track,
+6. **Qualification** (blueprint 3.4): a crop goes to the vote when it is big enough and
+   not cut by the frame edge, blurred or occluded. By default that comes from the
+   labels; with `qualify.source: "pixels"` the pipeline judges each crop from the
+   frame instead (below).
+7. **Vote** (blueprint 3.6): the same SKU in at least 3 of the last 5 qualified crops, in one track,
    across 2 shots or 300 ms. Then the SKU gate, which always passes with the oracle.
-7. **Goals**: the feed's goal message and the score bug changing both fire; the
+8. **Goals**: the feed's goal message and the score bug changing both fire; the
    content-addressed event ID makes them one event. By default the score changes come
    from the labels; with `score_bug.source: "reader"` the pipeline reads the bug from
    the video instead (below).
-8. **Events**: an SQLite state machine where every move is a conditional
+9. **Events**: an SQLite state machine where every move is a conditional
    `UPDATE … WHERE state = expected RETURNING`, so repeats are no-ops. P0 stops at
    RESOLVED, EXPIRED (3 s after creation without a vote) or REJECTED. `oracle.storm`
    repeats every create and move N times to prove that.
-9. **Chat surge** (blueprint 3.3): the recording's `chat.jsonl`, in arrival order,
+10. **Chat surge** (blueprint 3.3): the recording's `chat.jsonl`, in arrival order,
    through a Kleinberg burst on messages per second plus a hype-word rate, against a
    rolling baseline (below). It writes `surges.jsonl` and moves no event yet.
 
@@ -398,6 +408,32 @@ words, and three decoys with no bursts), over the chat of the four synthetic swe
 recordings, and over the chat of any recordings given. The synthetic recordings'
 bursts mostly come in their first minute, inside the warm-up, so they show what a cold
 start costs rather than how well the signal works.
+
+### Qualification gates
+
+With `"qualify": {"source": "pixels"}` (`refpipe/qualify.py`) a crop qualifies when its
+box's short side is at least `min_box_short_side_px` (blueprint 96), the box doesn't
+touch the frame edge (`edge_margin_px`, default 0), the detector's confidence is at
+least `min_confidence_milli` (350), and the 3x3 Laplacian of the full-resolution grey
+crop has a variance of at least `min_laplacian_var` (120). The first gate that fails is
+counted in `summary.json` (`rejected_small`, `_edge`, `_confidence`, `_blur`). The
+full-resolution frames come from a second decode per segment, which only runs with this
+on. The oracle reports confidence 1000, or 200 for occluded labels and for the share of
+detections `oracle.low_conf_ppm` picks.
+
+The labels then only score the gates. Per class, `summary.json` counts each crop as
+`gate_{class}_tp` (the labels call it clean and it qualified), `_fn` (clean but
+rejected), `_fp` (qualified but the labels mark it cut, blurred or occluded) or `_tn`.
+The sweep turns those into gate recall and precision, and the worst class's recall,
+which is the P1 gate line's shape (qualified-crop recall at least 0.90 per class):
+
+```
+python -m livecart.bench.harness.sweep --synthetic --textured --preset qualify --out /tmp/sweep
+```
+
+The flat synthetic style has no texture, so every crop of it fails the blur gate; use
+`--textured` streams with the pixel gates. The default stays `"labels"` until real
+footage sets the thresholds.
 
 ### IoU tracker
 

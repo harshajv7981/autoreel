@@ -118,6 +118,12 @@ def decode_segment_colour(data: bytes, ffmpeg: str = "ffmpeg") -> list[tuple[int
     return sorted(frames, key=lambda f: f[0])
 
 
+def decode_full(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
+    """Like decode_segment, but every frame whole at full resolution in grey, for the
+    qualification gates' sharpness test on each detection's crop."""
+    return _decode(data, "format=gray", w, h, ffmpeg)
+
+
 def decode_crop(data: bytes, box: tuple[int, int, int, int], ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
     """Like decode_segment, but one region (x, y, w, h) of each frame at full
     resolution, unscaled: the score bug's digits are too small to read at 64x64."""

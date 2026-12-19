@@ -24,14 +24,14 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 2 | **Cut detector** (3.3) | Done (PR 15): a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
 | 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
 | 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
-| 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
-| 6 | **Chat surge** (3.3) | Done in this PR: Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
+| 5 | **Qualification gates** (3.4) | Done in this PR: size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
+| 6 | **Chat surge** (3.3) | Done (PR 16): Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
 | 8 | **Detector interface** (3.4) | One `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1, 3, 4 and 2 (done), 6 (this PR), then 5, 8, 7. The score-bug
+Suggested order for the CPU half: 1, 3, 4, 2 and 6 (done), 5 (this PR), then 8, 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -293,3 +293,62 @@ The two bursts the default misses are both 2x bursts on a 1 message a second gea
 about 10 extra messages each. Two of the 3 false surges are on the climbing chat and one
 is a chance clump of hype words in the bursts-with-no-hype-words scenario. Lag runs from
 the burst's first message to the surge, and includes 0.1 to 0.9 s of delivery delay.
+
+## Piece 5: the qualification gates
+
+P0 decided whether a crop goes to the vote from the labels' truncated, blurred and
+occluded flags. With `"qualify": {"source": "pixels"}` the pipeline decides from the
+frame, with the blueprint's four gates in this order: the box's short side (96 px; 48 on
+the synthetic streams, whose boxes start at 60), the box touching the frame edge, the
+detector's confidence (0.35), and the variance of the 3x3 Laplacian of the
+full-resolution grey crop (120). Details are in `refpipe/qualify.py` and the README.
+
+The synthetic products were flat colour, so every crop would fail any blur gate. A new
+`--textured` style keeps the same shots, products and goals and draws each product as a
+checkerboard of its colour and a shade 70 to 96% as bright; 40% of products are blurred
+for half a second to 1.5 s (box blur of radius 1 to 3), and the labels mark those
+frames blurred. That makes the labels a test of the gates: a crop the labels call clean
+should qualify, and no other crop should.
+
+Choices made, and why:
+
+- **Off by default.** The blur threshold is a property of real cameras and real
+  products, and the synthetic numbers below come from how the textures were drawn. The
+  labels stay the default until footage sets it.
+- **The blueprint's thresholds, unchanged.** 120 is what the blueprint gives; the sweep
+  shows what 60 and 240 do instead, but picking one on synthetic textures would only
+  fit the drawing.
+- **Some synthetic products are nearly plain on purpose.** A plain black mouse in a sharp
+  frame has almost no Laplacian variance, and the blur gate can't tell it from a
+  blurred one. The textured style includes such products so the gate's weakness shows
+  in the numbers rather than being hidden.
+- **The oracle reports a confidence.** 1000 normally, 200 for occluded labels, and 200
+  on the share of detections `oracle.low_conf_ppm` picks, so the confidence gate has
+  something to act on. A real detector's confidences wait for YOLOE.
+- **One more decode, only when on.** The full-resolution frames come from a second
+  ffmpeg decode per segment. DeepStream will hand over crops on the GPU, so this is the
+  CPU stand-in's cost, not the system's.
+
+Measured with `python -m livecart.bench.harness.sweep --textured --preset qualify` on
+the four sweep streams drawn in the textured style (4,320 sampled frames, 14 products).
+
+| Config | Qualified crops | Gate recall | Gate precision | Worst class recall | Products resolved |
+| --- | --- | --- | --- | --- | --- |
+| Labels (P0, default) | 656 | n/a | n/a | n/a | 14 |
+| **Pixels, blur 120** | **576** | **0.76** | **0.88** | **0.67 (football boot)** | **14** |
+| Pixels, blur 60 | 684 | 0.92 | 0.87 | 0.82 (keyboard) | 14 |
+| Pixels, blur 240 | 492 | 0.65 | 0.89 | 0.45 (football boot) | 13 (1 expired) |
+| Pixels, 10% low confidence | 514 | 0.68 | 0.88 | 0.60 (keyboard) | 14 |
+
+Gate recall is the share of crops the labels call clean that qualified; precision the
+share of qualified crops that are clean. With blur 120 the gates reject 231 crops for
+blur, 65 at the edge and 30 for size. Clean crops they reject are the nearly plain
+products, whose Laplacian variance falls as low as 11; crops they let through that the
+labels mark blurred are the lightly blurred ones (radius 1), whose variance can stay
+above 200. Every product still resolves, because the vote needs only 3 qualified crops.
+
+On these streams the pixel gates would not pass the P1 line of qualified-crop recall at
+least 0.90 per class. That says more about the synthetic textures than about the gate, and the line
+is measured with a real detector on the labelled corpus, but it does show that a
+Laplacian threshold drops plain products, and that the threshold has to be set per
+camera and category on real footage.

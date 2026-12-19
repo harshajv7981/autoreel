@@ -33,6 +33,9 @@ FPS = 25
 FRAME_MS = 1000 // FPS
 GOP = 2 * FPS  # a keyframe every 2 s, at every future HLS segment start
 MIN_VISIBLE_W = 8  # a box narrower than this (while entering or leaving) isn't labeled
+# textured style: how bright the texture's darker squares are, % of the product's colour;
+# near 100 is a nearly plain product, which the blur gate can't tell from a blurred one
+SHADE_MIN, SHADE_MAX = 70, 96
 
 # Horizontal lanes for products; boxes in different lanes never overlap, and both
 # lanes sit below the score bug.
@@ -83,6 +86,9 @@ class Appearance:
     f0: int  # first frame of motion (may be before the first visible frame)
     first: int  # first visible frame
     last: int  # last visible frame
+    blur: tuple | None = None  # (first, last) frame drawn blurred (textured style only)
+    shade: int = 45  # textured style: the darker squares' brightness, % of the colour
+    blur_radius: int = 0  # textured style: box-blur radius during the blurred span
 
     def raw_x(self, f: int) -> int:
         return self.x0 + self.vx * (f - self.f0)
@@ -116,6 +122,7 @@ class Timeline:
     appearances: list = field(default_factory=list)
     goals: list = field(default_factory=list)
     near_misses: list = field(default_factory=list)  # media_ms
+    textured: bool = False
 
     def shot_at(self, f: int):
         for s in self.shots:
@@ -135,14 +142,17 @@ def _even(n: int) -> int:
     return n - (n % 2)
 
 
-def build_timeline(profile: str, seed: int, duration_s: int) -> Timeline:
+def build_timeline(profile: str, seed: int, duration_s: int, textured: bool = False) -> Timeline:
+    """The whole recording as data. textured (P1) keeps the same shots, products and
+    goals but draws products with a texture, blurs some of them for a while and names
+    the recording synth_{profile}_t{seed} instead of _s{seed}."""
     if profile not in SKUS:
         raise ValueError(f"profile must be one of {sorted(SKUS)}, got {profile!r}")
     if duration_s < 20:
         raise ValueError("duration_s must be at least 20 seconds")
     rng = random.Random(f"livecart-synth:{profile}:{seed}")
     frames = duration_s * FPS
-    tl = Timeline(profile, seed, frames, f"synth_{profile}_s{seed}")
+    tl = Timeline(profile, seed, frames, f"synth_{profile}_{'t' if textured else 's'}{seed}", textured=textured)
 
     # Shots: hard cuts every 5 to 10 seconds, each with a different background.
     f, prev_bg = 0, None
@@ -189,6 +199,17 @@ def build_timeline(profile: str, seed: int, duration_s: int) -> Timeline:
     tl.appearances.sort(key=lambda a: (a.first, a.y))
     for i, a in enumerate(tl.appearances):
         a.label_id = f"{tl.recording_id}_p{i:03d}"
+    if textured:
+        # blur from a random stream of its own, so the rest of the timeline is the
+        # same as the flat style's: 40% of appearances, half a second to 1.5 s each
+        brng = random.Random(f"livecart-synth-blur:{profile}:{seed}")
+        for a in tl.appearances:
+            a.shade = brng.randint(SHADE_MIN, SHADE_MAX)
+            a.blur_radius = brng.randint(1, 3)
+            if brng.random() < 0.4:
+                length = min(brng.randint(FPS // 2, 3 * FPS // 2), a.last - a.first + 1)
+                start = brng.randint(a.first, a.last - length + 1)
+                a.blur = (start, start + length - 1)
 
     # Goals (sports only): one per 20 s or so, at least 8 s from the start and end
     # and 6 s apart; the bug changes 3 to 6 s after the ball crosses the line.
@@ -231,13 +252,14 @@ def cut_times_ms(manifest: dict) -> list[int] | None:
 
 def _synth_timeline(manifest: dict) -> Timeline | None:
     rid = manifest.get("recording_id", "")
-    prefix = f"synth_{manifest.get('category')}_s"
-    if manifest.get("source", {}).get("kind") != "synthetic" or not rid.startswith(prefix):
+    if manifest.get("source", {}).get("kind") != "synthetic":
         return None
-    seed = rid[len(prefix):]
-    if not seed.isdigit():
-        return None
-    return build_timeline(manifest["category"], int(seed), manifest["duration_ms"] // 1000)
+    for style, textured in (("s", False), ("t", True)):
+        prefix = f"synth_{manifest.get('category')}_{style}"
+        seed = rid[len(prefix):]
+        if rid.startswith(prefix) and seed.isdigit():
+            return build_timeline(manifest["category"], int(seed), manifest["duration_ms"] // 1000, textured)
+    return None
 
 
 def chat_burst_times_ms(manifest: dict) -> list[int] | None:
@@ -258,14 +280,49 @@ def chat_burst_times_ms(manifest: dict) -> list[int] | None:
     return out
 
 
-def render_frame(tl: Timeline, f: int, active: list) -> np.ndarray:
+TEXTURE_CELL = 4  # px: textured products are a checkerboard of their colour and a darker shade
+
+
+def _box_blur(img: np.ndarray, r: int) -> np.ndarray:
+    """Mean over a (2r+1) square around each pixel, edges repeated; integer maths."""
+    pad = np.pad(img.astype(np.int64), ((r, r), (r, r), (0, 0)), mode="edge")
+    c = np.cumsum(np.cumsum(pad, axis=0), axis=1)
+    c = np.pad(c, ((1, 0), (1, 0), (0, 0)))
+    k = 2 * r + 1
+    h, w = img.shape[:2]
+    total = c[k:k + h, k:k + w] - c[:h, k:k + w] - c[k:k + h, :w] + c[:h, :w]
+    return (total // (k * k)).astype(np.uint8)
+
+
+def product_patch(a: Appearance, blurred: bool) -> np.ndarray:
+    """The whole (unclipped) product as drawn in the textured style."""
+    yy, xx = np.mgrid[0:a.h, 0:a.w]
+    dark = np.array([v * a.shade // 100 for v in a.color], dtype=np.uint8)
+    patch = np.where((((yy // TEXTURE_CELL) + (xx // TEXTURE_CELL)) % 2 == 0)[..., None],
+                     np.array(a.color, dtype=np.uint8), dark)
+    return _box_blur(patch, a.blur_radius) if blurred else patch
+
+
+def render_frame(tl: Timeline, f: int, active: list, patches: dict | None = None) -> np.ndarray:
     frame = np.empty((HEIGHT, WIDTH, 3), dtype=np.uint8)
     frame[:, :] = tl.shot_at(f)[2]
     for a in active:
         b = a.box(f)
         if b is not None:
             x, y, w, h, _ = b
-            frame[y : y + h, x : x + w] = a.color
+            if tl.textured:
+                blurred = a.blur is not None and a.blur[0] <= f <= a.blur[1]
+                key = (a.label_id, blurred)
+                if patches is None or key not in patches:
+                    patch = product_patch(a, blurred)
+                    if patches is not None:
+                        patches[key] = patch
+                else:
+                    patch = patches[key]
+                off = x - a.raw_x(f)  # columns cut off on the left
+                frame[y : y + h, x : x + w] = patch[:, off : off + w]
+            else:
+                frame[y : y + h, x : x + w] = a.color
     if tl.profile == "sports":
         frame[BUG_Y : BUG_Y + BUG_H, BUG_X : BUG_X + BUG_W] = BUG_BG
         home, away = tl.score_at(f)
@@ -297,9 +354,10 @@ def encode(tl: Timeline, out: Path) -> None:
         for fr in range(a.first, a.last + 1):
             by_frame.setdefault(fr, []).append(a)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    patches: dict = {}
     try:
         for f in range(tl.frames):
-            proc.stdin.write(render_frame(tl, f, by_frame.get(f, [])).tobytes())
+            proc.stdin.write(render_frame(tl, f, by_frame.get(f, []), patches).tobytes())
         proc.stdin.close()
     except BrokenPipeError:
         pass
@@ -314,17 +372,22 @@ def _shot_type(h: int) -> str:
 
 def product_labels(tl: Timeline) -> list:
     """One label per appearance; keyframes every second, at the first and last
-    visible frame, and on every frame where the box is cut by the frame edge (the
-    clipped box isn't linear there, so it can't be interpolated)."""
+    visible frame, on every frame where the box is cut by the frame edge (the
+    clipped box isn't linear there, so it can't be interpolated), and on both sides
+    of each end of a blurred span (the textured style)."""
     out = []
     for a in tl.appearances:
         kfs = []
+        edges = set()
+        if a.blur is not None:
+            edges = {a.blur[0] - 1, a.blur[0], a.blur[1], a.blur[1] + 1}
         for f in range(a.first, a.last + 1):
             x, y, w, h, truncated = a.box(f)
-            if f in (a.first, a.last) or (f - a.first) % FPS == 0 or truncated:
+            if f in (a.first, a.last) or (f - a.first) % FPS == 0 or truncated or f in edges:
+                blurred = a.blur is not None and a.blur[0] <= f <= a.blur[1]
                 kfs.append({
                     "media_ms": f * FRAME_MS, "box": {"x": x, "y": y, "w": w, "h": h},
-                    "occluded": False, "truncated": truncated, "blurred": False,
+                    "occluded": False, "truncated": truncated, "blurred": blurred,
                 })
         out.append({
             "schema_version": 1, "label_id": a.label_id, "recording_id": tl.recording_id,
@@ -433,11 +496,12 @@ RIGHTS = {
 }
 
 
-def generate(out_dir: Path, profile: str = "sports", seed: int = 1, duration_s: int = 60) -> dict:
+def generate(out_dir: Path, profile: str = "sports", seed: int = 1, duration_s: int = 60,
+             textured: bool = False) -> dict:
     """Write the synthetic recording to out_dir; return the file -> path map."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    tl = build_timeline(profile, seed, duration_s)
+    tl = build_timeline(profile, seed, duration_s, textured)
     paths = {
         "video.mp4": out_dir / "video.mp4",
         "chat.jsonl": out_dir / "chat.jsonl",
