@@ -26,7 +26,13 @@ DEFAULT_CONFIG: dict = {
     "cut_min_delta": 3,
     "cut_colour_min_delta": 12,
     "cut_min_fraction_ppm": 500_000,
-    "min_box_short_side_px": 96,  # 3.4 qualification
+    "min_box_short_side_px": 96,  # 3.4 qualification, both sources
+    # 3.4 qualification gates. source "labels" takes truncated, blurred and occluded
+    # from the labels (P0); "pixels" (P1, qualify.py) decides from the frame: the box
+    # touching the edge (within edge_margin_px), the detector's confidence, and the
+    # 3x3 Laplacian variance of the full-resolution grey crop. Pixels needs one more
+    # full-resolution decode per segment.
+    "qualify": {"source": "labels", "min_laplacian_var": 120, "min_confidence_milli": 350, "edge_margin_px": 0},
     # 3.4 tracker. kind "labels" tracks by the oracle's label IDs (P0); "iou" gives
     # each detection a track of its own making from the boxes (P1, tracker.py): same
     # class, predicted IoU at least iou_min_ppm, else a similar-sized box within reach
@@ -37,7 +43,7 @@ DEFAULT_CONFIG: dict = {
     "vote": {"window": 5, "min_hits": 3, "min_shots": 2, "min_span_ms": 300},  # 3.6
     "candidate_ttl_ms": 3000,  # 2.2
     "event_bucket_ms": 600_000,  # 2.2
-    "oracle": {"seed": 0, "drop_ppm": 0, "jitter_px": 0, "swap_ppm": 0, "storm": 1},
+    "oracle": {"seed": 0, "drop_ppm": 0, "jitter_px": 0, "swap_ppm": 0, "low_conf_ppm": 0, "storm": 1},
     # 3.4 score bug. source "labels" takes score changes from the labels (P0);
     # "reader" reads the bug from the video (P1, scorebug.py) with the layout named
     # here and fires after stable_reads identical reads. seed and misread_ppm are a
@@ -114,6 +120,14 @@ def make_config(override: dict | None = None) -> dict:
         raise ValueError("score_bug.stable_reads must be at least 1")
     if not 0 <= bug["misread_ppm"] <= 1_000_000:
         raise ValueError("score_bug.misread_ppm must be 0 to 1000000")
+    q = cfg["qualify"]
+    if q["source"] not in ("labels", "pixels"):
+        raise ValueError('qualify.source must be "labels" or "pixels"')
+    for key in ("min_laplacian_var", "min_confidence_milli", "edge_margin_px"):
+        if q[key] < 0:
+            raise ValueError(f"qualify.{key} must be 0 or more")
+    if not 0 <= cfg["oracle"]["low_conf_ppm"] <= 1_000_000:
+        raise ValueError("oracle.low_conf_ppm must be 0 to 1000000")
     chat = cfg["chat_surge"]
     if chat["bin_ms"] < 1:
         raise ValueError("chat_surge.bin_ms must be at least 1")

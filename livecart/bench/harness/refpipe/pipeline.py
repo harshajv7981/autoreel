@@ -7,6 +7,9 @@ log. Inputs are processed in a fixed order: at each sampled frame, first the fee
 goals and candidate expiries that fall at or before it (by time, expiries first on a
 tie), then score changes the score bug shows on that frame, then detections.
 
+Crops qualify for the vote by the labels' flags (qualify.source "labels", P0) or by
+the pixel gates in qualify.py (source "pixels", P1).
+
 Score changes come from the labels (score_bug.source "labels", P0) or from reading
 the bug in every sampled frame (source "reader", P1; see scorebug.py).
 
@@ -19,7 +22,8 @@ Outputs (in out_dir):
   so a logic change can show here too; run with -1 to separate the two
 - summary.json: counts per stream (segments, frames, cuts, events by final state, chat
   messages and surges; with the IoU tracker, tracks made and how they compare with the
-  labels)
+  labels; with the pixel qualification gates, crops rejected per gate and, per class,
+  how the gates' verdicts compare with the labels: gate_{class}_tp, _fp, _fn, _tn)
 - surges.jsonl: with chat_surge.enabled, one line per chat surge found in chat.jsonl
   (chat.py; canonical JSON, not hashed: a surge moves no event yet)
 - scorebug.jsonl: with the reader on, one line per new stable score (canonical
@@ -48,11 +52,11 @@ from pathlib import Path
 
 from ...common import canonical, ids, schemas
 from ..trace import NullTracer, Tracer
-from . import scorebug
+from . import qualify, scorebug
 from .chat import run_chat
 from .config import config_sha256
 from .events import EventStore
-from .frames import Sampler, decode_crop, decode_segment, decode_segment_colour
+from .frames import Sampler, decode_crop, decode_full, decode_segment, decode_segment_colour
 from .oracle import GoalTrigger, Oracle, goal_triggers
 from .segments import Segment, disk_segments, http_segments
 from .tracker import IouTracker
@@ -170,6 +174,9 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                           manifest["height"]) if iou else None)
     label_tracks: dict[str, set[int]] = {}  # with the IoU tracker: label -> track IDs it got
     track_labels: dict[int, set[str]] = {}  # and track ID -> labels in it
+    qcfg = cfg["qualify"]
+    pixels = qcfg["source"] == "pixels"
+    min_side = cfg["min_box_short_side_px"]
     epoch = 0
     frames: list[dict] = []
     counts: Counter = Counter()
@@ -196,7 +203,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 return
 
-    def on_frame(s, change: scorebug.Change | None = None) -> None:
+    def on_frame(s, change: scorebug.Change | None = None, full=None) -> None:
         advance(s.media_ms)
         while bug_q and bug_q[0].media_ms <= s.media_ms:
             fire_goal(bug_q.popleft(), s.media_ms)
@@ -229,8 +236,17 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
         for det, key in zip(dets, keys, strict=True):
             counts["detections"] += 1
             x, y, w, h = det.box
-            if (det.sku_id is None or det.truncated or det.occluded or det.blurred
-                    or min(w, h) < cfg["min_box_short_side_px"]):
+            clean = not (det.truncated or det.occluded or det.blurred) and min(w, h) >= min_side
+            if pixels:
+                verdict = qualify.judge(det.box, det.confidence_milli, full, qcfg, min_side)
+                ok = verdict.qualified
+                if not ok:
+                    counts[f"rejected_{verdict.reason}"] += 1
+                # score the gates against the labels, per class
+                counts[f"gate_{det.cls}_{'tp' if ok and clean else 'fp' if ok else 'fn' if clean else 'tn'}"] += 1
+            else:
+                ok = clean
+            if det.sku_id is None or not ok:
                 continue
             counts["qualified_crops"] += 1
             tr = tracks.setdefault((key, epoch), Track(deque(maxlen=vote["window"])))
@@ -286,8 +302,11 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 decoded, rgbs = decode_segment(seg.data), None
             crops = decode_crop(seg.data, layout.crop) if reading else None
+            fulls = decode_full(seg.data, manifest["width"], manifest["height"]) if pixels else None
         if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
             raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
+        if fulls is not None and [c[0] for c in fulls] != [d[0] for d in decoded]:
+            raise RuntimeError(f"{stream} segment {seg.index}: the full frames decoded different frames")
         with tracer.span(stream, "process", seg.index):
             for i, (rel_ms, luma) in enumerate(decoded):
                 if rel_ms >= seg.duration_ms:
@@ -312,7 +331,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                     counts["score_bug_reads"] += 1
                     counts["score_bug_unreadable"] += read is None
                     change = stable.feed(read)
-                on_frame(s, change)
+                on_frame(s, change, fulls[i][1] if fulls is not None else None)
     advance(None)
 
     surges: list[dict] = []

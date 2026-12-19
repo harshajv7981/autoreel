@@ -50,14 +50,15 @@ MAX_LAG = 3
 SYNTH_CONFIG = {"min_box_short_side_px": 48}  # synthetic boxes can be as small as 60 px
 
 
-def make_synthetic(out: Path, seconds: int) -> tuple[list[Path], Path, Path]:
-    """Generate, package and label a sports and a gear recording. Returns (recordings, labels, ledger)."""
+def make_synthetic(out: Path, seconds: int, textured: bool = False) -> tuple[list[Path], Path, Path]:
+    """Generate, package and label a sports and a gear recording (textured: the P1
+    textured style). Returns (recordings, labels, ledger)."""
     from ..replay.package.packager import package
     from ..replay.synth.generate import generate
 
     recs, products, goals, catalog = [], [], [], {}
     for profile, seed in (("sports", 11), ("gear", 12)):
-        src = generate(out / "src" / profile, profile, seed=seed, duration_s=seconds)
+        src = generate(out / "src" / profile, profile, seed=seed, duration_s=seconds, textured=textured)
         meta = json.loads(src["manifest.json"].read_bytes())
         pkg = out / "corpus" / meta["recording_id"]
         if pkg.exists():

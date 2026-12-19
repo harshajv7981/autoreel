@@ -4,6 +4,7 @@ recordings and compare what each costs and finds.
     python -m livecart.bench.harness.sweep --synthetic --preset dedup --out /tmp/sweep
     python -m livecart.bench.harness.sweep --synthetic --preset scorebug --out /tmp/sweep
     python -m livecart.bench.harness.sweep --synthetic --preset cuts --out /tmp/sweep
+    python -m livecart.bench.harness.sweep --synthetic --textured --preset qualify --out /tmp/sweep
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --preset dedup --out DIR
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 
@@ -14,7 +15,8 @@ hold, product events resolved and expired, product recall and precision, goals f
 the media time from a product event's first crop to RESOLVED, cuts detected (and, on
 synthetic streams, how many of the true cuts they found and how many were false), and,
 when the score-bug reader is on, the score changes it read, its false ones and how
-late it read them.
+late it read them, and, with the pixel qualification gates, how their verdicts compare
+with the labels' flags.
 
 It writes sweep.json and sweep.md, plus each run's own folder. Runs read from disk,
 so the numbers are exact and repeatable; this is for choosing settings, not for
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 
 from ..common import canonical, ids
@@ -58,6 +61,16 @@ PRESETS: dict[str, dict[str, dict]] = {
         "colour_delta_20": {"cut_detector": "colour", "cut_colour_min_delta": 20},
         "colour_delta_30": {"cut_detector": "colour", "cut_colour_min_delta": 30},
         "luma_delta_1": {"cut_detector": "luma", "cut_min_delta": 1},
+    },
+    # P1: qualification from the pixels instead of the labels' flags, on the textured
+    # synthetic streams (--textured), the blur threshold, and the confidence gate with
+    # the oracle reporting a low confidence on 10% of detections
+    "qualify": {
+        "labels": {"qualify": {"source": "labels"}},
+        "pixels": {"qualify": {"source": "pixels"}},
+        "pixels_blur_60": {"qualify": {"source": "pixels", "min_laplacian_var": 60}},
+        "pixels_blur_240": {"qualify": {"source": "pixels", "min_laplacian_var": 240}},
+        "pixels_low_conf_10pct": {"qualify": {"source": "pixels"}, "oracle": {"low_conf_ppm": 100_000}},
     },
     # P1: tracking from the boxes instead of the oracle's label IDs, clean and with the
     # oracle's noise (boxes jittered by up to 8 px, 20% of detections dropped)
@@ -136,6 +149,31 @@ def _sum_or_none(summary: dict, key: str) -> int | None:
     return sum(vals) if vals else None
 
 
+def gate_scores(summary: dict) -> dict:
+    """The pixel gates against the labels: recall (clean crops qualified) and precision
+    (qualified crops that are clean), over all classes and for the worst class. None
+    without the pixel gates."""
+    per: dict[str, Counter] = {}
+    for s in summary.values():
+        for key, n in s.items():
+            if key.startswith("gate_"):
+                cls, kind = key[len("gate_"):].rsplit("_", 1)
+                per.setdefault(cls, Counter())[kind] += n
+    if not per:
+        return {"gate_recall": None, "gate_precision": None, "gate_recall_worst": None, "gate_worst_class": None}
+
+    def ratio(a: int, b: int) -> float | None:
+        return a / b if b else None
+
+    tot = sum(per.values(), Counter())
+    recalls = {c: ratio(v["tp"], v["tp"] + v["fn"]) for c, v in per.items()}
+    known = {c: r for c, r in recalls.items() if r is not None}
+    worst = min(sorted(known), key=lambda c: known[c]) if known else None
+    return {"gate_recall": ratio(tot["tp"], tot["tp"] + tot["fn"]),
+            "gate_precision": ratio(tot["tp"], tot["tp"] + tot["fp"]),
+            "gate_recall_worst": known[worst] if worst else None, "gate_worst_class": worst}
+
+
 def measure(run_dir: Path, labels_dir: Path) -> dict:
     head, *transitions = canonical.read_jsonl(run_dir / "events.jsonl")
     summary = json.loads((run_dir / "summary.json").read_bytes())
@@ -164,6 +202,8 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
         "bug_lag_ms_max": b.get("lag_ms_max"),
         "tracks": _sum_or_none(summary, "tracks"), "track_fragments": _sum_or_none(summary, "track_fragments"),
         "track_merges": _sum_or_none(summary, "track_merges"),
+        "qualified_crops": _sum_or_none(summary, "qualified_crops"),
+        **gate_scores(summary),
         "events_sha256": canonical.sha256_file(run_dir / "events.jsonl"),
     }
 
@@ -225,7 +265,9 @@ COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("cuts", "Cuts"), (
            ("recall", "Recall"), ("precision", "Precision"), ("resolve_ms_p50", "First crop to RESOLVED p50 ms"),
            ("resolve_ms_max", "max ms"), ("goals_found", "Goals"), ("false_goals", "False goals"),
            ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms"),
-           ("tracks", "Tracks"), ("track_fragments", "Track fragments"), ("track_merges", "Track merges")]
+           ("tracks", "Tracks"), ("track_fragments", "Track fragments"), ("track_merges", "Track merges"),
+           ("qualified_crops", "Qualified crops"), ("gate_recall", "Gate recall"), ("gate_precision", "Gate precision"),
+           ("gate_recall_worst", "Worst class recall"), ("gate_worst_class", "Worst class")]
 
 
 def render_md(result: dict) -> str:
@@ -244,7 +286,10 @@ def render_md(result: dict) -> str:
               "precision are per SKU per 10-minute bucket, as in report.md. "
               "Goals counts goal events against stood goal labels (the feed fires them too); the bug columns count "
               "only what the score-bug reader read. Track fragments are extra tracks a labeled appearance was split "
-              "into, track merges extra appearances a track took in (IoU tracker only). A column is left out when no "
+              "into, track merges extra appearances a track took in (IoU tracker only). With the pixel qualification "
+              "gates, gate recall is the share of crops the labels call clean (not cut by the edge, blurred or "
+              "occluded, and big enough) that the gates qualified, gate precision the share of qualified crops that "
+              "are clean, and the worst class is the class with the lowest recall. A column is left out when no "
               "config filled it; n/a means this config doesn't have that feature on.", ""]
     for name, row in result["configs"].items():
         lines += [f"## {name}", "", f"Override: `{canonical.dumps(row['override']).decode()}`", "",
@@ -267,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", type=Path, help="JSON override applied under every config")
     ap.add_argument("--synthetic", action="store_true", help="generate a sports and a gear recording first")
     ap.add_argument("--seconds", type=int, default=120, help="length of each synthetic recording")
+    ap.add_argument("--textured", action="store_true",
+                    help="generate the textured style (textured and blurred products), for --preset qualify")
     a = ap.parse_args(argv)
     configs: dict[str, dict] = dict(PRESETS[a.preset]) if a.preset else {}
     for item in a.config:
@@ -279,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     base = json.loads(a.base.read_text(encoding="utf-8")) if a.base else None
     if a.synthetic:
         from .gate import make_synthetic
-        recs, labels, _ledger = make_synthetic(a.out / "synthetic", a.seconds)
+        recs, labels, _ledger = make_synthetic(a.out / "synthetic", a.seconds, a.textured)
         base = {**SYNTH_DEFAULTS, **(base or {})}
     else:
         if not a.recordings or not a.labels:
