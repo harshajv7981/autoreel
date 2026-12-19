@@ -223,6 +223,13 @@ def cut_times_ms(manifest: dict) -> list[int] | None:
     synthetic recording, rebuilt from the profile, seed and duration its manifest
     names; None for any other recording. The labels don't carry cuts, so this is the
     cut detector's ground truth on synthetic streams."""
+    tl = _synth_timeline(manifest)
+    if tl is None:
+        return None
+    return [first * FRAME_MS for first, _last, _bg in tl.shots[1:]]
+
+
+def _synth_timeline(manifest: dict) -> Timeline | None:
     rid = manifest.get("recording_id", "")
     prefix = f"synth_{manifest.get('category')}_s"
     if manifest.get("source", {}).get("kind") != "synthetic" or not rid.startswith(prefix):
@@ -230,8 +237,25 @@ def cut_times_ms(manifest: dict) -> list[int] | None:
     seed = rid[len(prefix):]
     if not seed.isdigit():
         return None
-    tl = build_timeline(manifest["category"], int(seed), manifest["duration_ms"] // 1000)
-    return [first * FRAME_MS for first, _last, _bg in tl.shots[1:]]
+    return build_timeline(manifest["category"], int(seed), manifest["duration_ms"] // 1000)
+
+
+def chat_burst_times_ms(manifest: dict) -> list[int] | None:
+    """Media ms at which each synthetic chat burst starts: every goal on sports, every
+    product's first appearance on gear (chat_messages puts the burst's messages 0.5 to
+    8 s after it). None for any other recording. This is the chat surge signal's
+    ground truth on synthetic streams."""
+    tl = _synth_timeline(manifest)
+    if tl is None:
+        return None
+    if tl.profile == "sports":
+        return [g.frame * FRAME_MS for g in tl.goals]
+    seen, out = set(), []
+    for a in tl.appearances:
+        if a.sku_id not in seen:
+            seen.add(a.sku_id)
+            out.append(a.first * FRAME_MS)
+    return out
 
 
 def render_frame(tl: Timeline, f: int, active: list) -> np.ndarray:

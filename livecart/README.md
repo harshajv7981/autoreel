@@ -72,6 +72,7 @@ score-bug reader and the IoU tracker (all below).
 | `fault_schedule` | faults the re-streamer injects into a stream |
 | `capture_entry` | one line of the recorder's raw segment log |
 | `chat_capture` | one chat message as the recorder received it, before alignment |
+| `chat_surge` | one line of the pipeline's `surges.jsonl`: a chat surge it found |
 | `corpus_manifest` | `corpus.json`: every recording in the corpus and its rights |
 | `match_result` | a match's final score, to check its labeled goals against |
 | `label_splits` | `splits.json`: which streamer or match goes to fit, calibrate or held out |
@@ -295,11 +296,14 @@ What it does, in order:
    `UPDATE … WHERE state = expected RETURNING`, so repeats are no-ops. P0 stops at
    RESOLVED, EXPIRED (3 s after creation without a vote) or REJECTED. `oracle.storm`
    repeats every create and move N times to prove that.
+9. **Chat surge** (blueprint 3.3): the recording's `chat.jsonl`, in arrival order,
+   through a Kleinberg burst on messages per second plus a hype-word rate, against a
+   rolling baseline (below). It writes `surges.jsonl` and moves no event yet.
 
 It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
 `frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream),
-`trace.jsonl` (wall-clock timings, below) and, with the score-bug reader on,
-`scorebug.jsonl` (every new stable score it read).
+`trace.jsonl` (wall-clock timings, below), `surges.jsonl` (every chat surge) and, with
+the score-bug reader on, `scorebug.jsonl` (every new stable score it read).
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
 at turbo or 10x, and with the same fault schedule either way.
 
@@ -350,6 +354,50 @@ list (`synth.generate.cut_times_ms`; the labels don't carry cuts): a detected cu
 true when it comes under 500 ms after a real one. The synthetic stream has no fades,
 flashes or camera moves, so it can't show false cuts; TransNetV2 on real footage is
 the real test.
+
+### Chat surge
+
+`refpipe/chat.py` cuts the chat into 1 s bins by when each message reached the pipeline
+(`received_media_ms`) and decides at the close of each bin, from that bin and older ones
+only, so it never uses chat that hasn't arrived. At each bin it works out:
+
+- **Burst state**: an online Kleinberg two-state automaton. The quiet state expects the
+  baseline rate, the burst state 3 times that; each bin costs the Poisson likelihood of
+  its count in each state, entering the burst costs 3 nats, and the state is the end of
+  the cheapest path so far.
+- **Rate z**: messages in the last 5 s against the mean and spread per bin over the
+  10-minute baseline before them. When the last minute of the baseline ran busier than
+  the whole of it, that recent mean is used instead, so a chat that climbs slowly over
+  minutes isn't read as surging.
+- **Lexicon z**: the same for messages with the category's hype or buying words
+  (`chat_surge.lexicon`: sports `goal`, `clutch`, `pog`, `w`, `lets go` from the
+  blueprint; gear `link`, `where to buy`, `price`, `how much`, a guess) or one word
+  repeated 3 times or more (emote spam). Words are matched after lowercasing and
+  collapsing repeated letters, so `GOOOAL` is `goal`.
+
+A surge starts at a bin in the burst state with rate z of 4 or more, or at a bin with
+lexicon z of 5 or more and at least 3 matching messages in the window, and ends after
+10 s with neither. Each chatter counts at most once every 5 s, so one person spamming
+can't make a surge, and nothing fires in the first minute of chat, before there is a
+baseline. All the numbers are in `chat_surge` in `refpipe/config.py`;
+`"enabled": false` turns it off. The arithmetic is integer, so the same chat gives the
+same surges every run. `summary.json` counts messages, lexicon hits and surges.
+
+Surges don't move any event: in the blueprint a chat burst only pre-warms a page, which
+comes with the state machine in P3. Compare settings with the chat bench, which needs no
+video and runs in seconds:
+
+```
+python -m livecart.bench.harness.chatbench --preset chat --out /tmp/chatbench
+python -m livecart.bench.harness.chatbench --preset chat --out DIR REC_DIR ...
+```
+
+It runs each config over nine half-hour chat-only scenarios with known bursts
+(`replay/synth/chatgen.py`: quiet to busy channels, weak bursts, a burst with no hype
+words, and three decoys with no bursts), over the chat of the four synthetic sweep
+recordings, and over the chat of any recordings given. The synthetic recordings'
+bursts mostly come in their first minute, inside the warm-up, so they show what a cold
+start costs rather than how well the signal works.
 
 ### IoU tracker
 

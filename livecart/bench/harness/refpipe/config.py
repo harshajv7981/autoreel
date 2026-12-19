@@ -43,6 +43,34 @@ DEFAULT_CONFIG: dict = {
     # here and fires after stable_reads identical reads. seed and misread_ppm are a
     # test knob that corrupts reads.
     "score_bug": {"source": "labels", "layout": "synth_sevenseg", "stable_reads": 2, "seed": 0, "misread_ppm": 0},
+    # 3.3 chat surge (P1, chat.py): a Kleinberg two-state burst on messages per bin plus
+    # a lexicon rate, z-scored against a rolling baseline, from chat.jsonl in arrival
+    # order. Writes surges.jsonl and counts; moves no event. Rates and z values are in
+    # thousandths. The lexicon is per category; a message also counts as a lexicon hit
+    # when it is one word repeated emote_repeat times or more.
+    "chat_surge": {
+        "enabled": True,
+        "bin_ms": 1000,
+        "window_ms": 5000,
+        "baseline_ms": 600_000,
+        "local_baseline_ms": 60_000,
+        "min_baseline_ms": 60_000,
+        "burst_scale_milli": 3000,
+        "gamma_milli": 3000,
+        "min_rate_milli_per_s": 50,
+        "z_min_milli": 4000,
+        "min_spread_milli": 500,
+        "lexicon_z_min_milli": 5000,
+        "min_lexicon_hits": 3,
+        "min_lexicon_spread_milli": 200,
+        "emote_repeat": 3,
+        "user_cooldown_ms": 5000,
+        "end_quiet_ms": 10_000,
+        "lexicon": {
+            "sports": ["goal", "clutch", "pog", "w", "lets go"],
+            "gear": ["link", "where to buy", "price", "how much"],
+        },
+    },
 }
 
 
@@ -86,6 +114,28 @@ def make_config(override: dict | None = None) -> dict:
         raise ValueError("score_bug.stable_reads must be at least 1")
     if not 0 <= bug["misread_ppm"] <= 1_000_000:
         raise ValueError("score_bug.misread_ppm must be 0 to 1000000")
+    chat = cfg["chat_surge"]
+    if chat["bin_ms"] < 1:
+        raise ValueError("chat_surge.bin_ms must be at least 1")
+    for key in ("window_ms", "baseline_ms", "min_baseline_ms"):
+        if chat[key] < chat["bin_ms"]:
+            raise ValueError(f"chat_surge.{key} must be at least bin_ms")
+    if chat["min_baseline_ms"] > chat["baseline_ms"]:
+        raise ValueError("chat_surge.min_baseline_ms must not exceed baseline_ms")
+    if not 0 <= chat["local_baseline_ms"] < chat["baseline_ms"]:
+        raise ValueError("chat_surge.local_baseline_ms must be 0 (off) or less than baseline_ms")
+    if chat["burst_scale_milli"] <= 1000:
+        raise ValueError("chat_surge.burst_scale_milli must be over 1000")
+    for key in ("gamma_milli", "min_rate_milli_per_s", "min_lexicon_hits", "emote_repeat",
+                "user_cooldown_ms", "end_quiet_ms"):
+        if chat[key] < 0:
+            raise ValueError(f"chat_surge.{key} must be 0 or more")
+    for key in ("min_spread_milli", "min_lexicon_spread_milli"):
+        if chat[key] < 1:
+            raise ValueError(f"chat_surge.{key} must be at least 1")
+    for cat, words in chat["lexicon"].items():
+        if not isinstance(words, list) or not all(isinstance(w, str) and w.strip() for w in words):
+            raise ValueError(f"chat_surge.lexicon.{cat} must be a list of words or phrases")
     if cfg["oracle"]["storm"] < 1:
         raise ValueError("oracle.storm must be at least 1")
     canonical.dumps(cfg)  # integers only

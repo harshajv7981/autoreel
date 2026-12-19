@@ -21,17 +21,17 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | # | Piece (blueprint section) | Build and test now on CPU | Waits on a GPU | Waits on real footage or labels |
 | --- | --- | --- | --- | --- |
 | 1 | **Dedup hold** (3.3, 3.6) | Done (PR 12): keep sampled frames while a product candidate is open, so the vote can finish | nothing | re-run the sweep on the corpus |
-| 2 | **Cut detector** (3.3) | Done in this PR: a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
+| 2 | **Cut detector** (3.3) | Done (PR 15): a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
 | 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
 | 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
 | 5 | **Qualification gates** (3.4) | Size, blur (Laplacian variance), confidence and edge rules on full-resolution crops, with textured and blurred boxes added to the synthetic stream | nothing | the 96 px, 120 and 0.35 thresholds |
-| 6 | **Chat surge** (3.3) | Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; the synthetic chat already bursts after goals and new products | nothing | tuning on real chat |
+| 6 | **Chat surge** (3.3) | Done in this PR: Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
 | 8 | **Detector interface** (3.4) | One `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1, 3 and 4 (done), 2 (this PR), then 6, 5, 8, 7. The score-bug
+Suggested order for the CPU half: 1, 3, 4 and 2 (done), 6 (this PR), then 5, 8, 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -232,3 +232,64 @@ needs. The products and goals don't change, because on these streams the vote fi
 inside one shot either way; the 10 extra kept frames are the newly found cuts. The
 synthetic stream has no fades, flashes or camera moves, so it can't show false cuts;
 that waits on TransNetV2 and real footage.
+
+## Piece 6: the chat surge
+
+`refpipe/chat.py` reads the recording's chat in arrival order, cuts it into 1 s bins and
+decides at the close of each bin from that bin and older ones only. A surge needs the
+Kleinberg burst state plus a rate z of 4 or more over the last 5 s, or a hype-word z of 5
+or more with at least 3 such messages; it ends after 10 s with neither. Details are in
+the module and the README. It writes `surges.jsonl` and counts in `summary.json`, and
+moves no event: in the blueprint a chat burst only pre-warms a page, which is P3.
+
+The synthetic recordings can't test it well. Gear's chat bursts all start in the first
+31 s and sports' every 6 to 40 s from the 11th second, so most fall before any baseline
+exists and the rest sit on a baseline made of earlier bursts. So this piece adds
+chat-only scenarios (`replay/synth/chatgen.py`), half an hour each, which need no video:
+quiet, busy and very busy sports chat (0.4, 5 and 20 messages a second), quiet gear chat,
+weak 2x bursts on gear, bursts with no hype words at all, and three decoys with no bursts:
+a rate that climbs 4x over ten minutes, one person spamming twice a second for a minute,
+and a busy chat from only 12 people. `python -m livecart.bench.harness.chatbench` runs
+them.
+
+Choices made, and why:
+
+- **On by default.** It writes a side file and counts and changes no event, so it costs
+  nothing downstream; `"enabled": false` turns it off.
+- **Both parts are needed.** The rate path alone finds 26 of the 32 bursts, the hype
+  words alone 23; together 30. Bursts with no hype words are found only by the rate, and
+  small gear bursts mostly by the buying words.
+- **A recent-rate check the blueprint doesn't have.** Against the plain 10-minute mean, a
+  chat that climbs slowly reads as surging again and again (6 false surges on the climb).
+  Using the last minute's mean when it is higher brings that to 2.
+- **One count per chatter every 5 s.** Without it one spammer made a minute-long surge.
+  Also not in the blueprint.
+- **A one-minute warm-up.** Nothing fires until there is a minute of chat to compare
+  with, so a burst in the first minute after the pipeline joins a stream is missed. A
+  20 s warm-up finds 4 of the synthetic recordings' 17 bursts instead of 1 and changes
+  nothing on the scenarios, but 20 s of chat is a thin baseline on a quiet channel.
+- **The gear words are a guess.** The blueprint lists sports hype words only (goal,
+  clutch, pog, W, lets go, emote spam). For gear the list is buying words (link, where
+  to buy, price, how much). Both lists need real chat.
+- **Thresholds are from synthetic chat.** z 3 finds the same bursts with 11 false
+  surges, z 5 two fewer bursts with the same 3. Real chat is the real test.
+
+Measured with `python -m livecart.bench.harness.chatbench --preset chat` on the nine
+scenarios (32 bursts, about 64,000 messages).
+
+| Config | Bursts found | False surges | Lag p50 | Lag max |
+| --- | --- | --- | --- | --- |
+| **Default** | **30 of 32** | **3** | **4 s** | **11 s** |
+| Rate only | 26 of 32 | 1 | 4 s | 9 s |
+| Hype words only | 23 of 32 | 2 | 4 s | 11 s |
+| No recent-rate check | 30 of 32 | 7 | 4 s | 11 s |
+| No per-chatter limit | 30 of 32 | 4 | 4 s | 9 s |
+| z 3 | 30 of 32 | 11 | 3 s | 11 s |
+| z 5 | 28 of 32 | 3 | 4 s | 11 s |
+| 10 s window | 28 of 32 | 2 | 5 s | 11 s |
+| 20 s warm-up | 30 of 32 | 3 | 4 s | 11 s |
+
+The two bursts the default misses are both 2x bursts on a 1 message a second gear chat,
+about 10 extra messages each. Two of the 3 false surges are on the climbing chat and one
+is a chance clump of hype words in the bursts-with-no-hype-words scenario. Lag runs from
+the burst's first message to the surge, and includes 0.1 to 0.9 s of delivery delay.
