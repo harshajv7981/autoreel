@@ -1,0 +1,128 @@
+{
+  "$id": "https://schemas.livecart.invalid/chat_session.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Chat session",
+  "description": "chat_session.json, written by the chat-only recorder next to chat_capture.jsonl. It records a channel's chat through the platform's API with no video; the streamer's own recording is imported later and the chat aligned to it. Times are Unix milliseconds (UTC); users in the chat file are already pseudonymous.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "session_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "category": {
+      "$ref": "defs.schema.json#/$defs/category"
+    },
+    "rights_id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "platform": {
+      "enum": [
+        "twitch",
+        "file"
+      ],
+      "description": "file is the local re-streamer or another loopback source"
+    },
+    "channel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "started_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "When the chat capture started, by the recorder's clock"
+    },
+    "stopped_unix_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stop_reason": {
+      "enum": [
+        "duration",
+        "offline",
+        "stopped",
+        "chat_closed"
+      ]
+    },
+    "streams": {
+      "type": "array",
+      "description": "Each live broadcast the platform reported while chat was captured, in order. A broadcast's start is where a streamer's dashboard download of it begins.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "started_unix_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When the platform says the broadcast went live"
+          },
+          "first_seen_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_seen_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stream_id",
+          "started_unix_ms",
+          "first_seen_unix_ms",
+          "last_seen_unix_ms"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "chat": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "const": "chat_capture.jsonl"
+        },
+        "messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reconnects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "$ref": "defs.schema.json#/$defs/sha256"
+        }
+      },
+      "required": [
+        "file",
+        "messages",
+        "skipped",
+        "reconnects",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "session_id",
+    "category",
+    "rights_id",
+    "platform",
+    "channel",
+    "started_unix_ms",
+    "stopped_unix_ms",
+    "stop_reason",
+    "streams",
+    "chat"
+  ],
+  "additionalProperties": false
+}

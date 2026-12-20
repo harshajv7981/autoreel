@@ -305,6 +305,11 @@ class ChatThread:
         self._thread.start()
         return self
 
+    @property
+    def alive(self) -> bool:
+        """False once the connection has ended for good (a failed subscription, a revocation)."""
+        return self._thread.is_alive()
+
     def call(self, coro: Awaitable, timeout: float = 60.0):
         """Run a coroutine on this thread's loop from another thread and wait for it."""
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)

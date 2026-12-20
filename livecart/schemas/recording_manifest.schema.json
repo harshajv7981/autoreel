@@ -23,6 +23,7 @@
         "kind": {
           "enum": [
             "partner_stream",
+            "partner_recording",
             "licensed_file",
             "public_domain",
             "synthetic"

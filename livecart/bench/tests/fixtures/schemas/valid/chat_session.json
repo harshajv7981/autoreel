@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "session_id": "gear_0001_chat",
+  "category": "gear",
+  "rights_id": "rights_0003",
+  "platform": "twitch",
+  "channel": "somechannel",
+  "started_unix_ms": 1765699990000,
+  "stopped_unix_ms": 1765707200000,
+  "stop_reason": "offline",
+  "streams": [
+    {
+      "stream_id": "40792901445",
+      "started_unix_ms": 1765700000000,
+      "first_seen_unix_ms": 1765700030000,
+      "last_seen_unix_ms": 1765706600000
+    }
+  ],
+  "chat": {
+    "file": "chat_capture.jsonl",
+    "messages": 4210,
+    "skipped": 0,
+    "reconnects": 1,
+    "sha256": "3b7d0f1c2a9e8d4b5c6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c"
+  }
+}
