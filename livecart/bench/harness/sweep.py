@@ -5,6 +5,7 @@ recordings and compare what each costs and finds.
     python -m livecart.bench.harness.sweep --synthetic --preset scorebug --out /tmp/sweep
     python -m livecart.bench.harness.sweep --synthetic --preset cuts --out /tmp/sweep
     python -m livecart.bench.harness.sweep --synthetic --textured --preset qualify --out /tmp/sweep
+    python -m livecart.bench.harness.sweep --synthetic --preset detector --out /tmp/sweep
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --preset dedup --out DIR
     python -m livecart.bench.harness.sweep REC_DIR ... --labels DIR --config a=a.json --config b=b.json --out DIR
 
@@ -61,6 +62,12 @@ PRESETS: dict[str, dict[str, dict]] = {
         "colour_delta_20": {"cut_detector": "colour", "cut_colour_min_delta": 20},
         "colour_delta_30": {"cut_detector": "colour", "cut_colour_min_delta": 30},
         "luma_delta_1": {"cut_detector": "luma", "cut_min_delta": 1},
+    },
+    # P1: the detector interface: the oracle against a detector that sees only the
+    # pixels (synthetic colours), both with the IoU tracker
+    "detector": {
+        "oracle_iou": {"tracker": {"kind": "iou"}},
+        "synth_colour": {"detector": {"kind": "synth_colour"}, "tracker": {"kind": "iou"}},
     },
     # P1: qualification from the pixels instead of the labels' flags, on the textured
     # synthetic streams (--textured), the blur threshold, and the confidence gate with

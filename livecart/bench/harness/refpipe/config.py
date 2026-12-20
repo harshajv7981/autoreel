@@ -43,6 +43,12 @@ DEFAULT_CONFIG: dict = {
     "vote": {"window": 5, "min_hits": 3, "min_shots": 2, "min_span_ms": 300},  # 3.6
     "candidate_ttl_ms": 3000,  # 2.2
     "event_bucket_ms": 600_000,  # 2.2
+    # 3.4 detector (P1, detector.py). kind "oracle" gives the labelled boxes (P0);
+    # "synth_colour" finds the synthetic streams' products from the pixels alone, by
+    # colour, and needs the IoU tracker. Its settings: a pixel matches a SKU when its
+    # chromaticity is within colour_tolerance_ppm and it is min_brightness_pct as
+    # bright; a blob needs min_area_px half-resolution pixels.
+    "detector": {"kind": "oracle", "colour_tolerance_ppm": 60_000, "min_brightness_pct": 50, "min_area_px": 64},
     "oracle": {"seed": 0, "drop_ppm": 0, "jitter_px": 0, "swap_ppm": 0, "low_conf_ppm": 0, "storm": 1},
     # 3.4 score bug. source "labels" takes score changes from the labels (P0);
     # "reader" reads the bug from the video (P1, scorebug.py) with the layout named
@@ -120,6 +126,15 @@ def make_config(override: dict | None = None) -> dict:
         raise ValueError("score_bug.stable_reads must be at least 1")
     if not 0 <= bug["misread_ppm"] <= 1_000_000:
         raise ValueError("score_bug.misread_ppm must be 0 to 1000000")
+    det = cfg["detector"]
+    if det["kind"] not in ("oracle", "synth_colour"):
+        raise ValueError('detector.kind must be "oracle" or "synth_colour"')
+    if det["kind"] != "oracle" and cfg["tracker"]["kind"] == "labels":
+        raise ValueError(f'detector.kind "{det["kind"]}" has no label IDs to track by; use tracker.kind "iou"')
+    if not 0 <= det["colour_tolerance_ppm"] <= 1_000_000 or not 0 <= det["min_brightness_pct"] <= 100:
+        raise ValueError("detector.colour_tolerance_ppm must be 0 to 1000000 and min_brightness_pct 0 to 100")
+    if det["min_area_px"] < 1:
+        raise ValueError("detector.min_area_px must be at least 1")
     q = cfg["qualify"]
     if q["source"] not in ("labels", "pixels"):
         raise ValueError('qualify.source must be "labels" or "pixels"')

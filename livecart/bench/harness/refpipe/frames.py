@@ -124,6 +124,29 @@ def decode_full(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tup
     return _decode(data, "format=gray", w, h, ffmpeg)
 
 
+def decode_half_rgb(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
+    """[(ms, (h/2) x (w/2) x 3 RGB)], for detectors that look at colour (detector.py)."""
+    hw, hh = w // 2, h // 2
+    cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-threads", "1",
+           "-fflags", "+bitexact", "-flags", "+bitexact", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0",
+           "-vf", f"scale={hw}:{hh}:flags=area+accurate_rnd+bitexact,showinfo", "-f", "rawvideo",
+           "-pix_fmt", "rgb24", "pipe:1"]
+    proc = subprocess.run(cmd, input=data, capture_output=True)
+    err = proc.stderr.decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise DecodeError(f"ffmpeg failed ({proc.returncode}): {err[-2000:]}")
+    tb = _TB.search(err)
+    pts = [int(m.group(2)) for m in _PTS.finditer(err)]
+    if tb is None or len(proc.stdout) != len(pts) * hw * hh * 3:
+        raise DecodeError(f"decoded {len(proc.stdout)} bytes for {len(pts)} frames")
+    if not pts:
+        return []
+    base = Fraction(int(tb.group(1)), int(tb.group(2)))
+    first = min(pts)
+    frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), hh, hw, 3)
+    return sorted(((round((p - first) * base * 1000), frames[i]) for i, p in enumerate(pts)), key=lambda f: f[0])
+
+
 def decode_crop(data: bytes, box: tuple[int, int, int, int], ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
     """Like decode_segment, but one region (x, y, w, h) of each frame at full
     resolution, unscaled: the score bug's digits are too small to read at 64x64."""

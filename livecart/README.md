@@ -288,8 +288,9 @@ What it does, in order:
    is kept after a cut, or when its dHash is more than 6 bits from the last kept frame,
    or (the P1 hold) while a product candidate is open on the stream. The cut detector is
    a plain pixel difference standing in for TransNetV2: luma, plus colour since P1 (below).
-4. **Oracle detector**: the labelled boxes, interpolated between keyframes, with seeded
-   drop, jitter and same-class SKU swap knobs.
+4. **Detector**: behind one interface (`refpipe/detector.py`, below). By default the
+   oracle: the labelled boxes, interpolated between keyframes, with seeded drop, jitter,
+   same-class SKU swap and low-confidence knobs.
 5. **Tracker**: by default each detection's track is its label ID; with
    `tracker.kind: "iou"` the pipeline tracks from the boxes alone (below).
 6. **Qualification** (blueprint 3.4): a crop goes to the vote when it is big enough and
@@ -408,6 +409,32 @@ words, and three decoys with no bursts), over the chat of the four synthetic swe
 recordings, and over the chat of any recordings given. The synthetic recordings'
 bursts mostly come in their first minute, inside the warm-up, so they show what a cold
 start costs rather than how well the signal works.
+
+### Detector interface
+
+Everything after detection (the tracker, the qualification gates, the vote and the
+state machine) sees only `refpipe/detector.py`'s `Detection`: class, box, confidence,
+the SKU if the detector named one, and `truth`, the label it came from, which only the
+oracle knows. A detector is a class with a `detect(frame)` method, registered in
+`DETECTORS` and picked by `detector.kind`; the frame offers whatever the detector asks
+the pipeline to decode. YOLOE on TensorRT goes in the same way.
+
+Truth feeds the P0 modes that work from labels: tracking by label ID, qualification
+from the labels' flags, and scoring the pixel gates and the tracker. A detector without
+truth needs `tracker.kind: "iou"`, and with `qualify.source: "labels"` its crops
+qualify on geometry alone (size and the frame edge).
+
+- `"oracle"` (default): the pipeline's events, kept frames and counts are byte for byte
+  what they were before the interface.
+- `"synth_colour"`: finds the synthetic stream's products from the pixels alone, as
+  blobs of each SKU's colour in a half-resolution RGB frame (a third decode, only with
+  this detector), and names the SKU from the colour. It knows nothing of the labels and
+  only understands the synthetic colours; it is there to show the rest of the pipeline
+  running on a detector's output.
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset detector --out /tmp/sweep
+```
 
 ### Qualification gates
 
