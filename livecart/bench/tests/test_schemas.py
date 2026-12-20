@@ -25,11 +25,10 @@ def load(kind, name):
 
 def test_every_schema_is_present():
     assert NAMES == sorted([
-        "capture_entry", "chat_capture", "chat_message", "chat_session", "chat_surge", "corpus_manifest", "detection",
-        "event_transition", "fault_schedule", "feed_message", "goal_label", "kept_frame", "label_splits",
-        "match_result",
-        "label_catalog_sku", "product_label", "recording_manifest", "rights_record", "run_manifest", "score_change",
-        "segment",
+        "audio_surge", "capture_entry", "chat_capture", "chat_message", "chat_session", "chat_surge",
+        "corpus_manifest", "detection", "event_transition", "fault_schedule", "feed_message", "goal_label",
+        "kept_frame", "label_splits", "match_result", "label_catalog_sku", "product_label", "recording_manifest",
+        "rights_record", "run_manifest", "score_change", "segment",
     ])
 
 

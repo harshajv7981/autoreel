@@ -1,0 +1,16 @@
+{
+  "$id": "https://schemas.livecart.invalid/audio_surge.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Audio surge",
+  "description": "One line of audio_surges.jsonl: a rise in crowd loudness the audio energy signal found (audio_energy.enabled). Kept apart from the event log, because an audio surge moves no event yet.",
+  "type": "object",
+  "properties": {
+    "stream": {"$ref": "defs.schema.json#/$defs/id"},
+    "start_ms": {"$ref": "defs.schema.json#/$defs/media_ms", "description": "Close of the audio bin that started the surge"},
+    "end_ms": {"oneOf": [{"type": "null"}, {"$ref": "defs.schema.json#/$defs/media_ms"}], "description": "Close of its first quiet bin; null if the audio ended mid-surge"},
+    "peak_z_milli": {"type": "integer"},
+    "peak_rise_cb": {"type": "integer", "description": "The loudest one-window rise over the baseline mean, in centibels (tenths of a dB)"}
+  },
+  "required": ["stream", "start_ms", "end_ms", "peak_z_milli", "peak_rise_cb"],
+  "additionalProperties": false
+}

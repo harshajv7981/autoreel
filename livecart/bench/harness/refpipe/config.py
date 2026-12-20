@@ -60,6 +60,20 @@ DEFAULT_CONFIG: dict = {
     # order. Writes surges.jsonl and counts; moves no event. Rates and z values are in
     # thousandths. The lexicon is per category; a message also counts as a lexicon hit
     # when it is one word repeated emote_repeat times or more.
+    # 3.3 audio energy (P1, audio.py): crowd loudness per bin in centibels, z-scored
+    # against a rolling baseline; a surge needs z_min_milli / 1000 and a rise of
+    # min_rise_cb over the baseline. Writes audio_surges.jsonl and counts; moves no event.
+    "audio_energy": {
+        "enabled": True,
+        "bin_ms": 250,
+        "window_ms": 1000,
+        "baseline_ms": 60_000,
+        "min_baseline_ms": 10_000,
+        "z_min_milli": 3000,
+        "min_rise_cb": 80,
+        "min_spread_cb": 10,
+        "end_quiet_ms": 2000,
+    },
     "chat_surge": {
         "enabled": True,
         "bin_ms": 1000,
@@ -143,6 +157,19 @@ def make_config(override: dict | None = None) -> dict:
             raise ValueError(f"qualify.{key} must be 0 or more")
     if not 0 <= cfg["oracle"]["low_conf_ppm"] <= 1_000_000:
         raise ValueError("oracle.low_conf_ppm must be 0 to 1000000")
+    au = cfg["audio_energy"]
+    if au["bin_ms"] < 1:
+        raise ValueError("audio_energy.bin_ms must be at least 1")
+    for key in ("window_ms", "baseline_ms", "min_baseline_ms"):
+        if au[key] < au["bin_ms"]:
+            raise ValueError(f"audio_energy.{key} must be at least bin_ms")
+    if au["min_baseline_ms"] > au["baseline_ms"]:
+        raise ValueError("audio_energy.min_baseline_ms must not exceed baseline_ms")
+    for key in ("z_min_milli", "min_rise_cb", "end_quiet_ms"):
+        if au[key] < 0:
+            raise ValueError(f"audio_energy.{key} must be 0 or more")
+    if au["min_spread_cb"] < 1:
+        raise ValueError("audio_energy.min_spread_cb must be at least 1")
     chat = cfg["chat_surge"]
     if chat["bin_ms"] < 1:
         raise ValueError("chat_surge.bin_ms must be at least 1")

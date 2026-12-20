@@ -12,13 +12,22 @@ Two profiles:
   changes at the goal times, a feed message follows each goal, and a chat burst
   follows each score change
 
-Everything comes from random.Random(seed), so the same profile, seed and duration
-give the same files. Frame n is at media time n * 40 ms (25 fps).
+The audio (P1) is crowd noise: a murmur that drifts by a few dB, and on sports a roar
+that starts just after the ball crosses the line for each goal, a shorter, quieter one
+for the near miss, and unlabelled swells now and then (crowd_audio). It replaced a steady 440 Hz tone, which gave the
+audio energy signal nothing to find.
+
+Everything comes from random.Random(seed) (and, for the audio, a numpy generator
+seeded the same way), so the same profile, seed and duration give the same files.
+Frame n is at media time n * 40 ms (25 fps).
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import random
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -333,13 +342,56 @@ def render_frame(tl: Timeline, f: int, active: list, patches: dict | None = None
     return frame
 
 
+AUDIO_RATE = 48_000
+AUDIO_STEP_MS = 10  # the crowd's loudness is set every 10 ms
+MURMUR_DB = {"sports": -34, "gear": -42}  # dBFS of the crowd (or room) murmur
+ROAR = {"goal": (14, 600, 4000, 3000), "near_miss": (7, 400, 1500, 1500)}  # dB up, rise, hold, fall (ms)
+ROAR_DELAY_MS = 300  # the crowd reacts this long after the ball crosses the line
+
+
+def crowd_audio(tl: Timeline) -> np.ndarray:
+    """Mono 16-bit PCM at 48 kHz for the whole recording: white noise, smoothed a
+    little, under a loudness envelope. The murmur drifts by up to about 2 dB over
+    seconds; each goal adds a roar and the near miss a smaller one (ROAR), starting
+    ROAR_DELAY_MS after the ball crosses the line, and on sports the crowd also swells
+    3 to 6 dB about every 40 s for no labelled reason."""
+    seed = int.from_bytes(hashlib.sha256(f"livecart-synth-audio:{tl.profile}:{tl.seed}".encode()).digest()[:8], "big")
+    rng = np.random.default_rng(seed)
+    steps = tl.frames * FRAME_MS // AUDIO_STEP_MS
+    # murmur: a random walk of 1 s steps, smoothed, within +-2 dB
+    walk = np.cumsum(rng.integers(-1, 2, size=steps // 100 + 2)) * 0.5
+    walk = np.clip(walk - walk.mean(), -2.0, 2.0)
+    db = MURMUR_DB[tl.profile] + np.interp(np.arange(steps), np.arange(len(walk)) * 100, walk)
+    t = np.arange(steps) * AUDIO_STEP_MS
+    events = [(g.ball_cross_ms, "goal") for g in tl.goals] + [(ms, "near_miss") for ms in tl.near_misses]
+    if tl.profile == "sports":
+        # the crowd also swells for no labelled reason (a chant, a foul, a corner): one
+        # every 40 s or so, 3 to 6 dB for 2 to 6 s; the signal shouldn't fire on most
+        for _ in range(tl.frames * FRAME_MS // 40_000):
+            at = int(rng.integers(0, tl.frames * FRAME_MS))
+            events.append((at, ("swell", int(rng.integers(3, 7)), 800, int(rng.integers(2000, 6001)), 1500)))
+    for at, kind in events:
+        up, rise, hold, fall = ROAR[kind] if isinstance(kind, str) else kind[1:]
+        start = at + ROAR_DELAY_MS
+        env = np.interp(t, [start, start + rise, start + rise + hold, start + rise + hold + fall], [0, up, up, 0],
+                        left=0, right=0)
+        db = np.maximum(db, MURMUR_DB[tl.profile] + env)
+    gain = np.repeat(10 ** (db / 20), AUDIO_RATE * AUDIO_STEP_MS // 1000)
+    noise = rng.integers(-32767, 32768, size=len(gain) + 3).astype(np.float64)
+    noise = (noise[:-3] + noise[1:-2] + noise[2:-1] + noise[3:]) / 2  # 4-tap smoothing, same loudness scale
+    return np.clip(np.round(noise * gain), -32768, 32767).astype("<i2")
+
+
 def encode(tl: Timeline, out: Path) -> None:
     """Draw every frame and encode to H.264 + AAC MP4 with fixed, bit-exact settings."""
     duration = f"{tl.frames * FRAME_MS / 1000:.3f}"
+    fd, audio_path = tempfile.mkstemp(suffix=".pcm", dir=Path(out).parent)
+    with os.fdopen(fd, "wb") as f:
+        f.write(crowd_audio(tl).tobytes())
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "-",
-        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}",
+        "-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", "1", "-i", audio_path,
         "-map", "0:v", "-map", "1:a",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
         "-g", str(GOP), "-keyint_min", str(GOP), "-sc_threshold", "0", "-bf", "0", "-threads", "1",
@@ -362,7 +414,9 @@ def encode(tl: Timeline, out: Path) -> None:
     except BrokenPipeError:
         pass
     err = proc.stderr.read().decode(errors="replace")
-    if proc.wait() != 0:
+    code = proc.wait()
+    os.unlink(audio_path)
+    if code != 0:
         raise FFmpegError(f"ffmpeg failed encoding {out}:\n{err[-3000:]}")
 
 

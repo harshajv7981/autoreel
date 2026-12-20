@@ -73,6 +73,7 @@ score-bug reader and the IoU tracker (all below).
 | `capture_entry` | one line of the recorder's raw segment log |
 | `chat_capture` | one chat message as the recorder received it, before alignment |
 | `chat_surge` | one line of the pipeline's `surges.jsonl`: a chat surge it found |
+| `audio_surge` | one line of the pipeline's `audio_surges.jsonl`: a crowd-loudness surge it found |
 | `corpus_manifest` | `corpus.json`: every recording in the corpus and its rights |
 | `match_result` | a match's final score, to check its labeled goals against |
 | `label_splits` | `splits.json`: which streamer or match goes to fit, calibrate or held out |
@@ -84,8 +85,11 @@ Shared types (ids, media time, boxes, scores) are in `schemas/defs.schema.json`.
 A fully known recording, drawn frame by frame in numpy and encoded with ffmpeg: solid
 backgrounds with hard cuts, coloured boxes as products that slide in from the edges or
 pop in, and (sports profile) a seven-segment score bug that changes at the goal times,
-with a feed message and a chat burst after each goal. The same code writes the labels,
-so the ground truth is exact and there are no rights issues.
+with a feed message and a chat burst after each goal. The audio is crowd noise: a murmur
+that drifts by a dB or two, a roar about 13 dB louder that starts 300 ms after the ball
+crosses the line for each goal, a 6 dB one for the near miss, and (sports) unlabelled 3
+to 6 dB swells about every 40 s. The same code writes the labels, so the ground truth
+is exact and there are no rights issues.
 
 ```
 python -m livecart.bench.replay.synth --profile sports --seed 1 --duration-s 60 --out /tmp/synth
@@ -348,10 +352,14 @@ What it does, in order:
 10. **Chat surge** (blueprint 3.3): the recording's `chat.jsonl`, in arrival order,
    through a Kleinberg burst on messages per second plus a hype-word rate, against a
    rolling baseline (below). It writes `surges.jsonl` and moves no event yet.
+11. **Audio energy** (blueprint 3.3): each segment's audio, decoded to 16 kHz mono,
+   as crowd loudness z-scored against a rolling baseline (below). It writes
+   `audio_surges.jsonl` and moves no event yet.
 
 It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
 `frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream),
-`trace.jsonl` (wall-clock timings, below), `surges.jsonl` (every chat surge) and, with
+`trace.jsonl` (wall-clock timings, below), `surges.jsonl` (every chat surge),
+`audio_surges.jsonl` (every crowd-loudness surge) and, with
 the score-bug reader on, `scorebug.jsonl` (every new stable score it read).
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
 at turbo or 10x, and with the same fault schedule either way.
@@ -447,6 +455,29 @@ words, and three decoys with no bursts), over the chat of the four synthetic swe
 recordings, and over the chat of any recordings given. The synthetic recordings'
 bursts mostly come in their first minute, inside the warm-up, so they show what a cold
 start costs rather than how well the signal works.
+
+### Audio energy
+
+`refpipe/audio.py` decodes each segment's audio with the fixed-point AAC decoder to
+16 kHz mono, places it on media time by the audio's offset from the video in the
+segment (read by ffprobe), and drops samples an earlier segment already gave. It cuts
+the audio into 250 ms bins and measures each bin's loudness in centibels below full
+scale. When a bin closes, the last second's mean loudness is z-scored against up to a
+minute of bins before it (bins inside a surge left out). A surge starts at z 3 (the
+blueprint's audio z) with the last second at least 8 dB above the baseline mean, and
+ends after 2 s under half of either. Nothing fires in the first 10 s of audio. All the
+numbers are in `audio_energy` in `refpipe/config.py`; `"enabled": false` turns it off.
+Bins with no audio (a missing segment) are skipped, not counted as silence.
+
+Like the chat surge it moves no event: in the blueprint a goal candidate plus audio z
+of 3 or more plus a chat burst only pre-warms a page, which comes with P3. The blueprint
+also adds a crowd/cheer class probability from PANNs or BEATs, which waits on a model
+and real audio. On synthetic streams the sweep scores the surges against the goal
+labels (a surge within 10 s after the ball crosses the line hears that goal):
+
+```
+python -m livecart.bench.harness.sweep --synthetic --preset audio --out /tmp/sweep
+```
 
 ### Detector interface
 

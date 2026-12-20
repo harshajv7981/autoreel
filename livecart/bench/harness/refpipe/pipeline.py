@@ -24,6 +24,8 @@ Outputs (in out_dir):
   messages and surges; with the IoU tracker, tracks made and how they compare with the
   labels; with the pixel qualification gates, crops rejected per gate and, per class,
   how the gates' verdicts compare with the labels: gate_{class}_tp, _fp, _fn, _tn)
+- audio_surges.jsonl: with audio_energy.enabled, one line per crowd-loudness surge
+  in the recording's audio (audio.py; canonical JSON, not hashed: it moves no event)
 - surges.jsonl: with chat_surge.enabled, one line per chat surge found in chat.jsonl
   (chat.py; canonical JSON, not hashed: a surge moves no event yet)
 - scorebug.jsonl: with the reader on, one line per new stable score (canonical
@@ -53,11 +55,21 @@ from pathlib import Path
 from ...common import canonical, ids, schemas
 from ..trace import NullTracer, Tracer
 from . import qualify, scorebug
+from .audio import RATE as AUDIO_RATE
+from .audio import AudioEnergy
 from .chat import run_chat
 from .config import config_sha256
 from .detector import Context, Frame, make_detector
 from .events import EventStore
-from .frames import Sampler, decode_crop, decode_full, decode_half_rgb, decode_segment, decode_segment_colour
+from .frames import (
+    Sampler,
+    decode_audio,
+    decode_crop,
+    decode_full,
+    decode_half_rgb,
+    decode_segment,
+    decode_segment_colour,
+)
 from .oracle import GoalTrigger, goal_triggers
 from .segments import Segment, disk_segments, http_segments
 from .tracker import IouTracker
@@ -88,6 +100,7 @@ class StreamResult:
     summary: dict
     score_changes: list[dict] = field(default_factory=list)  # scorebug.jsonl lines (reader only)
     surges: list[dict] = field(default_factory=list)  # surges.jsonl lines (chat surge on)
+    audio_surges: list[dict] = field(default_factory=list)  # audio_surges.jsonl lines (audio energy on)
     client: list[dict] = field(default_factory=list)  # per-entry arrival, lag, 404s, 503s (wall clock)
     max_queue: int = 0
 
@@ -176,6 +189,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     tracker = (IouTracker(trk["iou_min_ppm"], trk["max_age_ms"], trk["max_speed_px_s"], manifest["width"],
                           manifest["height"]) if iou else None)
     width, height = manifest["width"], manifest["height"]
+    hearing = cfg["audio_energy"]["enabled"] and manifest.get("has_audio", False)
+    audio = AudioEnergy(cfg["audio_energy"]) if hearing else None
     all_tracks: set[int] = set()  # with the IoU tracker: every track ID handed out
     label_tracks: dict[str, set[int]] = {}  # with the IoU tracker: label -> track IDs it got
     track_labels: dict[int, set[str]] = {}  # and track ID -> labels in it
@@ -315,6 +330,13 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             crops = decode_crop(seg.data, layout.crop) if reading else None
             fulls = decode_full(seg.data, width, height) if pixels else None
             halves = decode_half_rgb(seg.data, width, height) if detector.needs_half_rgb else None
+            heard = decode_audio(seg.data, AUDIO_RATE) if audio is not None else None
+        if heard is not None:
+            # media time of the first sample: the segment's start plus the audio's offset
+            # from the video, in 90 kHz ticks, on a 16 kHz grid from 0
+            offset, pcm = heard
+            audio.add((seg.start_ms * 90 + offset) * AUDIO_RATE // 90_000, pcm)
+
         if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
             raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
         for extra, what in ((fulls, "full frames"), (halves, "half-resolution frames")):
@@ -348,6 +370,13 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                          halves[i][1] if halves is not None else None)
     advance(None)
 
+    audio_surges: list[dict] = []
+    if audio is not None:
+        found = audio.finish()
+        counts["audio_bins"] = audio.bins
+        counts["audio_surges"] = len(found)
+        audio_surges = [{"stream": stream, "start_ms": a.start_ms, "end_ms": a.end_ms,
+                         "peak_z_milli": a.peak_z_milli, "peak_rise_cb": a.peak_rise_cb} for a in found]
     surges: list[dict] = []
     if cfg["chat_surge"]["enabled"] and (rec_dir / "chat.jsonl").exists():
         # chat moves no event yet, so it runs after the video; it is causal all the same
@@ -372,7 +401,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
-    return StreamResult(stream, store.log, frames, summary, score_changes, surges, client, depth[0])
+    return StreamResult(stream, store.log, frames, summary, score_changes, surges, audio_surges, client, depth[0])
 
 
 def code_version(root: Path = REPO_ROOT) -> str:
@@ -467,6 +496,11 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
         for i, s in enumerate(surges):
             schemas.validate("chat_surge", s, where=f"chat surge {i}")
         canonical.write_jsonl(out_dir / "surges.jsonl", surges)
+    if cfg["audio_energy"]["enabled"]:
+        heard = sorted((a for r in results for a in r.audio_surges), key=lambda a: (a["start_ms"], a["stream"]))
+        for i, a in enumerate(heard):
+            schemas.validate("audio_surge", a, where=f"audio surge {i}")
+        canonical.write_jsonl(out_dir / "audio_surges.jsonl", heard)
     trace = [{"type": "run", "wall_us": wall_us, "workers": workers,
               "modes": {r.stream: ("http" if i.url else "disk") for r, i in zip(results, inputs, strict=True)},
               "max_queue": {r.stream: r.max_queue for r in results}}]
