@@ -12,7 +12,8 @@ def main(argv=None) -> None:
     ap.add_argument("--recording-id", required=True)
     ap.add_argument("--category", choices=["gear", "sports"], required=True)
     ap.add_argument("--rights-id", required=True)
-    ap.add_argument("--source-kind", choices=["partner_stream", "licensed_file", "public_domain", "synthetic"],
+    ap.add_argument("--source-kind", choices=["partner_stream", "partner_recording", "licensed_file", "public_domain",
+                             "synthetic"],
                     required=True)
     ap.add_argument("--platform", choices=["twitch", "youtube", "file", "synthetic"], default="file")
     ap.add_argument("--channel")

@@ -1,6 +1,6 @@
 """Twitch Helix calls the chat recorder needs: look up a channel's user ID, subscribe
-an EventSub WebSocket session to channel.chat.message, and keep the user access token
-alive while a recording runs.
+an EventSub WebSocket session to channel.chat.message, ask whether a channel is live,
+and keep the user access token alive while a recording runs.
 
 Needs a Twitch developer app's client ID and a user access token for the account the
 recorder reads chat as (scope user:read:chat). They come from the environment
@@ -203,6 +203,25 @@ def subscriber(channel_login: str, client_id: str, token: str | Tokens, base: st
 
     subscribe.unsubscribe = unsubscribe
     return subscribe
+
+
+def stream_checker(channel_login: str, tokens: Tokens, base: str = HELIX) -> Callable[[], Awaitable[dict | None]]:
+    """An async function that asks Helix whether the channel is live: {"stream_id",
+    "started_at"} for the broadcast on air, or None when it is offline. Used by the
+    chat-only recorder to note each broadcast's start and to stop once it ends."""
+
+    async def check() -> dict | None:
+        async with aiohttp.ClientSession() as session:
+            status, body = await tokens.request(session, "GET", f"{base}/streams",
+                                                params={"user_login": channel_login, "type": "live"})
+        if status != 200:
+            raise TwitchError(f"Helix streams lookup: HTTP {status} {body.get('message', '')}".strip())
+        data = [d for d in body.get("data") or [] if d.get("type", "live") == "live"]
+        if not data:
+            return None
+        return {"stream_id": str(data[0]["id"]), "started_at": str(data[0]["started_at"])}
+
+    return check
 
 
 async def keep_valid(tokens: Tokens, stop: asyncio.Event, every_s: float = VALIDATE_EVERY_S) -> None:

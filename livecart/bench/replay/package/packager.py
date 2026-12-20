@@ -142,6 +142,42 @@ def write_recording(out_dir: Path, segments: list[dict], chat: list[dict] | None
     return manifest
 
 
+def segment_file(source: Path, out_dir: Path, reencode: bool | None = None) -> list[dict]:
+    """Cut source into out_dir/video (index.m3u8, seg_NNNNNN.ts, segments.jsonl) and
+    return the segment rows. out_dir/video must not exist yet. reencode=None decides by
+    codec: copy H.264 + AAC, re-encode anything else. The caller finishes the folder
+    with write_recording, and removes out_dir if anything fails."""
+    source, out_dir = Path(source), Path(out_dir)
+    probe = ff.probe(source)
+    if reencode is None:
+        reencode = not can_copy(probe)
+    video_dir = out_dir / "video"
+    video_dir.mkdir(parents=True)
+    ff.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", source,
+            *_codec_args(probe, reencode), *BITEXACT,
+            "-f", "hls", "-hls_time", str(SEGMENT_S), "-hls_playlist_type", "vod",
+            "-hls_segment_type", "mpegts", "-start_number", "0",
+            "-hls_flags", "independent_segments",
+            "-hls_segment_filename", video_dir / "seg_%06d.ts", video_dir / "index.m3u8"])
+
+    segments, start_us = [], 0
+    for i, (name, dur_us) in enumerate(_extinf_us(video_dir / "index.m3u8")):
+        seg = video_dir / name
+        if name != f"seg_{i:06d}.ts":
+            raise PackageError(f"unexpected segment name {name} at position {i}")
+        start_ms, end_ms = round(start_us / 1000), round((start_us + dur_us) / 1000)
+        segments.append({
+            "index": i, "file": f"video/{name}", "start_ms": start_ms,
+            "duration_ms": max(1, end_ms - start_ms), "bytes": seg.stat().st_size,
+            "sha256": canonical.sha256_file(seg), "keyframe_start": first_frame_is_key(seg),
+        })
+        start_us += dur_us
+    if not segments:
+        raise PackageError("ffmpeg wrote no segments")
+    canonical.write_jsonl(video_dir / "segments.jsonl", segments)
+    return segments
+
+
 def package(
     source: Path,
     out_dir: Path,
@@ -163,35 +199,8 @@ def package(
     source, out_dir = Path(source), Path(out_dir)
     if out_dir.exists():
         raise PackageError(f"{out_dir} already exists; package into a new folder")
-    probe = ff.probe(source)
-    if reencode is None:
-        reencode = not can_copy(probe)
-    video_dir = out_dir / "video"
-    video_dir.mkdir(parents=True)
     try:
-        ff.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", source,
-                *_codec_args(probe, reencode), *BITEXACT,
-                "-f", "hls", "-hls_time", str(SEGMENT_S), "-hls_playlist_type", "vod",
-                "-hls_segment_type", "mpegts", "-start_number", "0",
-                "-hls_flags", "independent_segments",
-                "-hls_segment_filename", video_dir / "seg_%06d.ts", video_dir / "index.m3u8"])
-
-        segments, start_us = [], 0
-        for i, (name, dur_us) in enumerate(_extinf_us(video_dir / "index.m3u8")):
-            seg = video_dir / name
-            if name != f"seg_{i:06d}.ts":
-                raise PackageError(f"unexpected segment name {name} at position {i}")
-            start_ms, end_ms = round(start_us / 1000), round((start_us + dur_us) / 1000)
-            segments.append({
-                "index": i, "file": f"video/{name}", "start_ms": start_ms,
-                "duration_ms": max(1, end_ms - start_ms), "bytes": seg.stat().st_size,
-                "sha256": canonical.sha256_file(seg), "keyframe_start": first_frame_is_key(seg),
-            })
-            start_us += dur_us
-        if not segments:
-            raise PackageError("ffmpeg wrote no segments")
-        canonical.write_jsonl(video_dir / "segments.jsonl", segments)
-
+        segments = segment_file(source, out_dir, reencode)
         chat_records = _read_jsonl(Path(chat), "chat_message", recording_id) if chat is not None else None
         feed_records = _read_jsonl(Path(feed), "feed_message", recording_id) if feed is not None else None
         return write_recording(out_dir, segments, chat_records, feed_records, recording_id=recording_id,

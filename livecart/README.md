@@ -247,6 +247,44 @@ python -m livecart.bench.replay.record https://www.twitch.tv/somechannel /corpus
 The Twitch and YouTube parts follow the platforms' documentation but haven't been run
 against them yet: that needs the Twitch developer app, a token and partner consent.
 
+### Chat only, and the streamer's own file
+
+Twitch's terms don't allow downloading streams, so for partner channels the plan is
+chat through the API and video from the streamer: they send their own recording (an
+OBS file, or the past broadcast downloaded from their dashboard). Two tools do this.
+
+```
+python -m livecart.bench.replay.record.chatonly /corpus/chat/gear_0001_chat \
+  --session-id gear_0001_chat --category gear --rights-id rights_0003 --ledger rights.jsonl \
+  --channel somechannel --chat twitch --until-offline
+
+python -m livecart.bench.replay.record.importfile streamer_file.mp4 /corpus/gear_0001 \
+  --recording-id gear_0001 --category gear --rights-id rights_0003 --ledger rights.jsonl \
+  --channel somechannel --chat-session /corpus/chat/gear_0001_chat --video-start stream-start
+```
+
+- **Chat only** (`chatonly`) takes the channel's chat over EventSub exactly as the full
+  recorder does (same rights check, environment, pseudonymous users) and fetches no
+  video. Every minute it asks Helix whether the channel is live and notes each
+  broadcast's id and start time; `--until-offline` stops once the broadcast has been
+  over for 10 minutes. It writes `chat_capture.jsonl` and `chat_session.json` (schema
+  `chat_session`). In `record.many`, a recording with `"chat_only": true` and no
+  `source` does the same on the shared chat connection.
+- **Import** (`importfile`) checks the rights, packages the file exactly as the packager
+  does, and aligns the session's chat to it. `--video-start` says when the file's
+  media time 0 was: `stream-start` (the broadcast's start, where a dashboard download
+  begins; `--stream-id` picks one if the session saw several), `file` (the container's
+  `creation_time`, if it has one) or a time with its zone, such as when the streamer
+  pressed Start Recording. `--offset-ms` nudges the chat by hand. Chat outside the video
+  is dropped and counted; if none lands inside, the import stops, since the start is
+  almost certainly wrong. The recording's source kind is `partner_recording`, and
+  `capture/import.json` keeps how the chat was aligned and the file's hash and size
+  (never its name).
+
+The closed-loop test captures the re-streamer's chat alone, imports the source file
+with `stream-start`, and gets the source recording back: the same segments, frames and
+chat times. Neither tool has been run against Twitch or a real streamer's file yet.
+
 ### Closed loop
 
 ```
