@@ -1,5 +1,5 @@
-"""Run recordings through sampling, dedup, the oracle, the vote and the state
-machine, and write the event log.
+"""Run recordings through sampling, dedup, a detector (the oracle by default; see
+detector.py), the vote and the state machine, and write the event log.
 
 Everything runs on media time: the vote window, the 3 s candidate TTL and the event
 buckets never look at the wall clock, so 1x, 10x, turbo and disk runs give the same
@@ -55,9 +55,10 @@ from ..trace import NullTracer, Tracer
 from . import qualify, scorebug
 from .chat import run_chat
 from .config import config_sha256
+from .detector import Context, Frame, make_detector
 from .events import EventStore
-from .frames import Sampler, decode_crop, decode_full, decode_segment, decode_segment_colour
-from .oracle import GoalTrigger, Oracle, goal_triggers
+from .frames import Sampler, decode_crop, decode_full, decode_half_rgb, decode_segment, decode_segment_colour
+from .oracle import GoalTrigger, goal_triggers
 from .segments import Segment, disk_segments, http_segments
 from .tracker import IouTracker
 
@@ -153,7 +154,9 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     sampler = Sampler(cfg["sample_fps"][manifest["category"]], cfg["dhash_max_hamming"],
                       cfg["cut_min_delta"], cfg["cut_min_fraction_ppm"],
                       cfg["cut_colour_min_delta"] if colour else None)
-    oracle = Oracle(products, manifest["width"], manifest["height"], cfg["oracle"])
+    detector = make_detector(cfg, Context(manifest["category"], manifest["width"], manifest["height"], products))
+    if not detector.has_truth and cfg["tracker"]["kind"] == "labels":
+        raise ValueError(f"detector {detector.name} has no label IDs to track by; use the IoU tracker")
     store = EventStore(stream)
     triggers = goal_triggers(goals, feed)
     feed_q = deque(t for t in triggers if t.source == "feed_goal")
@@ -172,6 +175,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     trk = cfg["tracker"]
     tracker = (IouTracker(trk["iou_min_ppm"], trk["max_age_ms"], trk["max_speed_px_s"], manifest["width"],
                           manifest["height"]) if iou else None)
+    width, height = manifest["width"], manifest["height"]
+    all_tracks: set[int] = set()  # with the IoU tracker: every track ID handed out
     label_tracks: dict[str, set[int]] = {}  # with the IoU tracker: label -> track IDs it got
     track_labels: dict[int, set[str]] = {}  # and track ID -> labels in it
     qcfg = cfg["qualify"]
@@ -203,7 +208,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 return
 
-    def on_frame(s, change: scorebug.Change | None = None, full=None) -> None:
+    def on_frame(s, change: scorebug.Change | None = None, full=None, half=None) -> None:
         advance(s.media_ms)
         while bug_q and bug_q[0].media_ms <= s.media_ms:
             fire_goal(bug_q.popleft(), s.media_ms)
@@ -222,28 +227,34 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             return
         frames.append({"stream": stream, "media_ms": s.media_ms, "dhash": f"{s.dhash:016x}", "cut": s.cut,
                        "shot": s.shot, "epoch": epoch, "held": s.held})
-        dets = oracle.detect(s.media_ms)
+        dets = detector.detect(Frame(s.media_ms, width, height, full, half))
         if tracker is not None:
             if s.cut and trk["reset_at_cut"]:
                 tracker.reset()
             tids = tracker.update(s.media_ms, [(d.cls, d.box) for d in dets])
+            all_tracks.update(tids)
             for d, tid in zip(dets, tids, strict=True):
-                label_tracks.setdefault(d.label_id, set()).add(tid)
-                track_labels.setdefault(tid, set()).add(d.label_id)
+                if d.truth is not None:
+                    label_tracks.setdefault(d.truth.label_id, set()).add(tid)
+                    track_labels.setdefault(tid, set()).add(d.truth.label_id)
             keys = [f"t{tid}" for tid in tids]
         else:
-            keys = [d.label_id for d in dets]
+            keys = [d.truth.label_id for d in dets]
         for det, key in zip(dets, keys, strict=True):
             counts["detections"] += 1
             x, y, w, h = det.box
-            clean = not (det.truncated or det.occluded or det.blurred) and min(w, h) >= min_side
+            t = det.truth
+            if t is not None:
+                clean = not (t.truncated or t.occluded or t.blurred) and min(w, h) >= min_side
+            else:  # no labels: geometry is all there is
+                clean = min(w, h) >= min_side and not (x <= 0 or y <= 0 or x + w >= width or y + h >= height)
             if pixels:
                 verdict = qualify.judge(det.box, det.confidence_milli, full, qcfg, min_side)
                 ok = verdict.qualified
                 if not ok:
                     counts[f"rejected_{verdict.reason}"] += 1
-                # score the gates against the labels, per class
-                counts[f"gate_{det.cls}_{'tp' if ok and clean else 'fp' if ok else 'fn' if clean else 'tn'}"] += 1
+                if t is not None:  # score the gates against the labels, per class
+                    counts[f"gate_{det.cls}_{'tp' if ok and clean else 'fp' if ok else 'fn' if clean else 'tn'}"] += 1
             else:
                 ok = clean
             if det.sku_id is None or not ok:
@@ -267,7 +278,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             eid = ids.product_event_id(stream, top, tr.first_ms[top], bucket)
             for _ in range(storm):
                 store.move(eid, "CANDIDATE", "CONFIRMED", s.media_ms, "vote_passed")
-                store.move(eid, "CONFIRMED", "RESOLVED", s.media_ms, "oracle_gate")
+                store.move(eid, "CONFIRMED", "RESOLVED", s.media_ms, detector.gate_reason)
 
     it = iter(segments)
     while True:
@@ -302,11 +313,13 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 decoded, rgbs = decode_segment(seg.data), None
             crops = decode_crop(seg.data, layout.crop) if reading else None
-            fulls = decode_full(seg.data, manifest["width"], manifest["height"]) if pixels else None
+            fulls = decode_full(seg.data, width, height) if pixels else None
+            halves = decode_half_rgb(seg.data, width, height) if detector.needs_half_rgb else None
         if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
             raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
-        if fulls is not None and [c[0] for c in fulls] != [d[0] for d in decoded]:
-            raise RuntimeError(f"{stream} segment {seg.index}: the full frames decoded different frames")
+        for extra, what in ((fulls, "full frames"), (halves, "half-resolution frames")):
+            if extra is not None and [c[0] for c in extra] != [d[0] for d in decoded]:
+                raise RuntimeError(f"{stream} segment {seg.index}: the {what} decoded different frames")
         with tracer.span(stream, "process", seg.index):
             for i, (rel_ms, luma) in enumerate(decoded):
                 if rel_ms >= seg.duration_ms:
@@ -331,7 +344,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                     counts["score_bug_reads"] += 1
                     counts["score_bug_unreadable"] += read is None
                     change = stable.feed(read)
-                on_frame(s, change, fulls[i][1] if fulls is not None else None)
+                on_frame(s, change, fulls[i][1] if fulls is not None else None,
+                         halves[i][1] if halves is not None else None)
     advance(None)
 
     surges: list[dict] = []
@@ -351,9 +365,10 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
 
     if tracker is not None:
         # fragments: extra tracks a label was split into; merges: extra labels a track joined
-        counts["tracks"] = len(track_labels)
-        counts["track_fragments"] = sum(len(v) - 1 for v in label_tracks.values())
-        counts["track_merges"] = sum(len(v) - 1 for v in track_labels.values())
+        counts["tracks"] = len(all_tracks)
+        if detector.has_truth:
+            counts["track_fragments"] = sum(len(v) - 1 for v in label_tracks.values())
+            counts["track_merges"] = sum(len(v) - 1 for v in track_labels.values())
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}

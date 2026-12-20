@@ -24,14 +24,14 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 2 | **Cut detector** (3.3) | Done (PR 15): a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
 | 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
 | 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
-| 5 | **Qualification gates** (3.4) | Done in this PR: size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
+| 5 | **Qualification gates** (3.4) | Done (PR 17): size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Done (PR 16): Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
-| 8 | **Detector interface** (3.4) | One `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
+| 8 | **Detector interface** (3.4) | Done in this PR: one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1, 3, 4, 2 and 6 (done), 5 (this PR), then 8, 7. The score-bug
+Suggested order for the CPU half: 1, 3, 4, 2, 6 and 5 (done), 8 (this PR), then 7. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -352,3 +352,46 @@ least 0.90 per class. That says more about the synthetic textures than about the
 is measured with a real detector on the labelled corpus, but it does show that a
 Laplacian threshold drops plain products, and that the threshold has to be set per
 camera and category on real footage.
+
+## Piece 8: the detector interface
+
+Before this piece the pipeline called the oracle directly and read its label ID, SKU
+and the labels' flags all through the tracker, the gates and the vote, so a real
+detector would have meant changing each of them. Now everything after detection sees
+one `Detection` (class, box, confidence, SKU if named, and `truth`, the label it came
+from, which only the oracle has), and a detector is a class with a `detect(frame)`
+method picked by `detector.kind`. Details are in `refpipe/detector.py` and the README.
+
+Choices made, and why:
+
+- **Truth rides along, separately.** The P0 modes that work from labels (tracking by
+  label ID, qualification from the labels' flags) and the scoring of the tracker and
+  the pixel gates need the label behind each detection. Keeping it in its own field
+  means a real detector simply leaves it empty, and the config refuses the label-only
+  modes for it (it must use the IoU tracker).
+- **The SKU comes with the detection for now.** In the blueprint the SKU comes from the
+  stage-2 resolver (P2). Until then the detector names it or leaves it empty, and a
+  crop with no SKU can't vote. The resolver will sit behind the same field.
+- **The oracle's output is unchanged.** On the four sweep streams the events, kept
+  frames and counts are byte for byte what main gave, with the label tracker, with the
+  IoU tracker, and with the pixel gates on a noisy oracle.
+- **A second detector proves the swap.** `synth_colour` finds the synthetic products
+  from the pixels alone, as blobs of each SKU's colour in a half-resolution frame, and
+  names the SKU from the colour. It only understands the synthetic colours, so it is a
+  test fixture, not a model; but it runs the tracker, gates, vote and state machine on
+  a detector's output with no labels at all.
+
+Measured with `python -m livecart.bench.harness.sweep --preset detector` on the four
+sweep streams, both with the IoU tracker.
+
+| Detector | Streams | Products resolved | Expired | Recall | Precision | Goals | Tracks | Qualified crops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Oracle | flat | 14 | 0 | 1.0 | 1.0 | 9 | 170 | 709 |
+| **Pixels only (synth_colour)** | **flat** | **14** | **0** | **1.0** | **1.0** | **9** | **170** | **779** |
+| Oracle | textured | 14 | 0 | 1.0 | 1.0 | 9 | 172 | 656 |
+| **Pixels only (synth_colour)** | **textured** | **14** | **0** | **1.0** | **1.0** | **9** | **182** | **736** |
+
+The pixel-only detector qualifies more crops (with no labels it judges the frame edge
+from its own box alone) and, on the textured streams, makes 10 more tracks. Neither
+changes what resolves; the differences aren't traced further, because this detector is
+a fixture that YOLOE will replace.
