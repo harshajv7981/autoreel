@@ -26,12 +26,12 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
 | 5 | **Qualification gates** (3.4) | Done (PR 17): size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Done (PR 16): Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
-| 7 | **Audio energy** (3.3) | RMS loudness z-score, once the synthetic audio gets crowd noise instead of a steady tone | nothing | PANNs or BEATs on real audio |
-| 8 | **Detector interface** (3.4) | Done in this PR: one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
+| 7 | **Audio energy** (3.3) | Done in this PR: a loudness z-score from each segment's audio, with crowd noise in the synthetic stream instead of a steady tone; hears 15 of 18 goals, 1.3 s after the ball crosses the line, with no false alarms | nothing | PANNs or BEATs on real audio |
+| 8 | **Detector interface** (3.4) | Done (PR 19): one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
-Suggested order for the CPU half: 1, 3, 4, 2, 6 and 5 (done), 8 (this PR), then 7. The score-bug
+Suggested order for the CPU half: 1, 3, 4, 2, 6, 5 and 8 (done), 7 (this PR), which finishes it. The score-bug
 reader comes first because it closes a P1 gate line on synthetic data alone, and the
 tracker next because every later detector result goes through it.
 
@@ -395,3 +395,54 @@ The pixel-only detector qualifies more crops (with no labels it judges the frame
 from its own box alone) and, on the textured streams, makes 10 more tracks. Neither
 changes what resolves; the differences aren't traced further, because this detector is
 a fixture that YOLOE will replace.
+
+## Piece 7: the audio energy signal
+
+The synthetic stream's audio was a steady 440 Hz tone, so there was nothing to hear.
+It is now crowd noise for every synthetic recording: a murmur around -38 dBFS that
+drifts by a dB or two, a roar about 13 dB louder that starts 300 ms after the ball
+crosses the line for each goal (600 ms rise, 4 s hold, 3 s fall), a 6 dB one for the
+near miss, and on sports unlabelled swells of 3 to 6 dB for 2 to 6 s about every 40 s,
+like a chant or a corner. `refpipe/audio.py` decodes each segment's audio to 16 kHz,
+measures loudness in 250 ms bins, and starts a surge when the last second is z 3 or more
+and at least 8 dB above the last minute's mean. Details are in the module and the README.
+
+Choices made, and why:
+
+- **On by default, moving no event.** Like the chat surge it writes a side file and
+  counts; in the blueprint audio only pre-warms a page with a goal candidate and a chat
+  burst, which is P3.
+- **A minimum rise as well as the z.** On a steady murmur the spread is tiny, so any
+  small swell has a large z. Without the 8 dB rise the signal fired twice where
+  nothing was labelled, once on the gear stream's murmur; with it, never.
+- **Bins inside a surge stay out of the baseline,** so a long roar doesn't raise its
+  own bar, and a burst of goals doesn't make the next one look ordinary.
+- **Keyed to the ball crossing the line, not the score bug.** A crowd roars when the
+  ball goes in, 3 to 6 s before the bug changes, so this is the earliest of the goal
+  signals and worth keeping for the pre-warm.
+- **Fixed-point AAC decoding and integer maths after one rounded log per bin,** so the
+  same audio gives the same surges on every machine.
+- **The synthetic audio changed for all recordings,** flat and textured, since the tone
+  was a placeholder. Nothing else reads the audio, so no other result moved.
+
+Measured with `python -m livecart.bench.harness.sweep --preset audio` on five synthetic
+streams (sports 60 s, 120 s and 180 s; gear 120 s and 600 s; 18 goals, 3 near misses,
+and 8 unlabelled swells on the sports streams).
+
+| Config | Goals heard | Near misses heard | False surges | Lag p50 | Lag max |
+| --- | --- | --- | --- | --- | --- |
+| **Default (z 3, rise 8 dB, 10 s warm-up)** | **15 of 18** | **0 of 3** | **0** | **1.3 s** | **3.6 s** |
+| z 2 | 15 of 18 | 0 | 0 | 1.3 s | 3.6 s |
+| z 5 | 3 of 18 | 0 | 0 | 1.3 s | 1.4 s |
+| Rise 4 dB | 13 of 18 | 2 | 1 | 1.1 s | 3.6 s |
+| Rise 12 dB | 3 of 18 | 0 | 0 | 1.8 s | 1.9 s |
+| No minimum rise | 11 of 18 | 2 | 2 | 1.3 s | 3.6 s |
+| 5 s warm-up | 16 of 18 | 0 | 0 | 1.3 s | 1.5 s |
+
+Of the three goals the default misses, one comes 5.4 s into its stream, inside the
+warm-up, and two come within 6 s of the goal before, so their roars run together into
+one surge; the synthetic streams put a goal every 20 s or so, which real matches don't.
+The 6 dB near misses stay under the 8 dB rise. A lower rise hears them, but it also
+fires on the murmur and lets a near miss's surge swallow the goal after it.
+Rise 12 dB and z 5 lose most goals because the synthetic roar is only about 13 dB, so
+the right numbers depend on how loud real crowds get, which waits on real audio.

@@ -63,6 +63,15 @@ PRESETS: dict[str, dict[str, dict]] = {
         "colour_delta_30": {"cut_detector": "colour", "cut_colour_min_delta": 30},
         "luma_delta_1": {"cut_detector": "luma", "cut_min_delta": 1},
     },
+    # P1: the audio energy signal: its thresholds
+    "audio": {
+        "default": {},
+        "z_2": {"audio_energy": {"z_min_milli": 2000}},
+        "z_5": {"audio_energy": {"z_min_milli": 5000}},
+        "rise_4db": {"audio_energy": {"min_rise_cb": 40}},
+        "rise_12db": {"audio_energy": {"min_rise_cb": 120}},
+        "no_rise": {"audio_energy": {"min_rise_cb": 0}},
+    },
     # P1: the detector interface: the oracle against a detector that sees only the
     # pixels (synthetic colours), both with the IoU tracker
     "detector": {
@@ -156,6 +165,36 @@ def _sum_or_none(summary: dict, key: str) -> int | None:
     return sum(vals) if vals else None
 
 
+AUDIO_MATCH_MS = 10_000  # an audio surge finds a goal when it starts this soon after the ball crosses the line
+
+
+def score_audio(surges: list[dict], goals: list[dict]) -> dict:
+    """Audio surges against the goal labels: a surge finds the latest goal or near miss
+    (each once) whose ball_cross_ms is at most AUDIO_MATCH_MS before it; any other
+    surge is false. Lag runs from the ball crossing the line to the surge."""
+    marks = sorted((g["ball_cross_ms"], g["recording_id"], g["kind"]) for g in goals
+                   if g["kind"] in ("goal", "near_miss"))
+    used: set[int] = set()
+    lags, found, near, false = [], 0, 0, 0
+    for sg in sorted(surges, key=lambda x: (x["stream"], x["start_ms"])):
+        # the latest goal or near miss before the surge that no surge has claimed yet
+        hits = [i for i, (ms, rid, _k) in enumerate(marks) if i not in used and rid == sg["stream"]
+                and ms <= sg["start_ms"] <= ms + AUDIO_MATCH_MS]
+        hit = hits[-1] if hits else None
+        if hit is None:
+            false += 1
+            continue
+        used.add(hit)
+        if marks[hit][2] == "goal":
+            found += 1
+            lags.append(sg["start_ms"] - marks[hit][0])
+        else:
+            near += 1
+    return {"audio_surges": len(surges), "audio_goals_found": found,
+            "audio_goals": sum(k == "goal" for _m, _r, k in marks), "audio_near_misses": near,
+            "audio_false": false, "audio_lag_ms_p50": _pct(lags, 50), "audio_lag_ms_max": max(lags) if lags else None}
+
+
 def gate_scores(summary: dict) -> dict:
     """The pixel gates against the labels: recall (clean crops qualified) and precision
     (qualified crops that are clean), over all classes and for the worst class. None
@@ -192,6 +231,9 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
     times = resolve_times(transitions)
     sc = R.score_products(transitions, products, ids.BUCKET_MS)["total"]
     g = R.score_goals(transitions, goals)
+    audio_path = run_dir / "audio_surges.jsonl"
+    au = (score_audio(canonical.read_jsonl(audio_path), [x for x in goals if x["recording_id"] in summary])
+          if audio_path.exists() and goals else {})
     bug_path = run_dir / "scorebug.jsonl"
     b = R.score_bug(canonical.read_jsonl(bug_path), goals) if bug_path.exists() else {}
     return {
@@ -211,6 +253,8 @@ def measure(run_dir: Path, labels_dir: Path) -> dict:
         "track_merges": _sum_or_none(summary, "track_merges"),
         "qualified_crops": _sum_or_none(summary, "qualified_crops"),
         **gate_scores(summary),
+        **{k: au.get(k) for k in ("audio_surges", "audio_goals_found", "audio_goals", "audio_near_misses",
+                                  "audio_false", "audio_lag_ms_p50", "audio_lag_ms_max")},
         "events_sha256": canonical.sha256_file(run_dir / "events.jsonl"),
     }
 
@@ -253,6 +297,9 @@ def _measure_stream(run_dir: Path, labels: Path, rid: str) -> dict:
                                                  *[t for t in transitions if t["stream"] == rid]])
     summary = json.loads((run_dir / "summary.json").read_bytes())
     canonical.write_json(sub / "summary.json", {rid: summary[rid]})
+    if (run_dir / "audio_surges.jsonl").exists():
+        canonical.write_jsonl(sub / "audio_surges.jsonl",
+                              [a for a in canonical.read_jsonl(run_dir / "audio_surges.jsonl") if a["stream"] == rid])
     if (run_dir / "scorebug.jsonl").exists():
         canonical.write_jsonl(sub / "scorebug.jsonl",
                               [c for c in canonical.read_jsonl(run_dir / "scorebug.jsonl") if c["stream"] == rid])
@@ -274,7 +321,11 @@ COLUMNS = [("kept_frames", "Kept"), ("held_frames", "Held"), ("cuts", "Cuts"), (
            ("bug_found", "Bug changes read"), ("bug_false", "False bug changes"), ("bug_lag_ms_max", "Bug lag max ms"),
            ("tracks", "Tracks"), ("track_fragments", "Track fragments"), ("track_merges", "Track merges"),
            ("qualified_crops", "Qualified crops"), ("gate_recall", "Gate recall"), ("gate_precision", "Gate precision"),
-           ("gate_recall_worst", "Worst class recall"), ("gate_worst_class", "Worst class")]
+           ("gate_recall_worst", "Worst class recall"), ("gate_worst_class", "Worst class"),
+           ("audio_goals_found", "Goals heard"), ("audio_goals", "Goals labelled"),
+           ("audio_near_misses", "Near misses heard"),
+           ("audio_false", "False audio surges"), ("audio_lag_ms_p50", "Audio lag p50 ms"),
+           ("audio_lag_ms_max", "Audio lag max ms")]
 
 
 def render_md(result: dict) -> str:
@@ -296,7 +347,9 @@ def render_md(result: dict) -> str:
               "into, track merges extra appearances a track took in (IoU tracker only). With the pixel qualification "
               "gates, gate recall is the share of crops the labels call clean (not cut by the edge, blurred or "
               "occluded, and big enough) that the gates qualified, gate precision the share of qualified crops that "
-              "are clean, and the worst class is the class with the lowest recall. A column is left out when no "
+              "are clean, and the worst class is the class with the lowest recall. An audio surge hears a goal when it "
+              "starts within 10 s after the ball crosses the line; one that lands on the near miss counts there, and "
+              "the rest are false. A column is left out when no "
               "config filled it; n/a means this config doesn't have that feature on.", ""]
     for name, row in result["configs"].items():
         lines += [f"## {name}", "", f"Override: `{canonical.dumps(row['override']).decode()}`", "",

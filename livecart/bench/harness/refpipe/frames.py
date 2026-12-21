@@ -22,6 +22,7 @@ still saves the detector's work whenever nothing is waiting on a vote.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -145,6 +146,40 @@ def decode_half_rgb(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list
     first = min(pts)
     frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), hh, hw, 3)
     return sorted(((round((p - first) * base * 1000), frames[i]) for i, p in enumerate(pts)), key=lambda f: f[0])
+
+
+def decode_audio(data: bytes, rate: int, ffmpeg: str = "ffmpeg",
+                 ffprobe: str = "ffprobe") -> tuple[int, np.ndarray] | None:
+    """The segment's audio as 16-bit mono at rate Hz, and where it starts: the first
+    audio packet's offset from the first video packet, in 1/90000 s (both read from
+    the segment by ffprobe, without decoding). None when the segment has no audio. The
+    fixed-point AAC decoder gives the same samples on every machine."""
+    probe = subprocess.run([ffprobe, "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-show_entries",
+                            "stream=index,codec_type,time_base:packet=stream_index,pts", "-of", "json"],
+                           input=data, capture_output=True)
+    if probe.returncode != 0:
+        raise DecodeError(f"ffprobe failed ({probe.returncode}): {probe.stderr.decode(errors='replace')[-2000:]}")
+    info = json.loads(probe.stdout)
+    kinds = {s["index"]: s for s in info.get("streams", [])}
+    first: dict[str, int] = {}
+    for p in info.get("packets", []):
+        st = kinds.get(p["stream_index"])
+        if st is None or "pts" not in p:
+            continue
+        if st["time_base"] != "1/90000":
+            raise DecodeError(f"unexpected time base {st['time_base']}")
+        kind = st["codec_type"]
+        first[kind] = min(first.get(kind, p["pts"]), p["pts"])
+    if "audio" not in first or "video" not in first:
+        return None
+    cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "error", "-threads", "1",
+           "-fflags", "+bitexact", "-flags", "+bitexact", "-c:a", "aac_fixed", "-f", "mpegts", "-i", "pipe:0",
+           "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-af", "aresample=resampler=swr:filter_size=16",
+           "-f", "s16le", "pipe:1"]
+    proc = subprocess.run(cmd, input=data, capture_output=True)
+    if proc.returncode != 0:
+        raise DecodeError(f"ffmpeg failed ({proc.returncode}): {proc.stderr.decode(errors='replace')[-2000:]}")
+    return first["audio"] - first["video"], np.frombuffer(proc.stdout, dtype="<i2")
 
 
 def decode_crop(data: bytes, box: tuple[int, int, int, int], ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:

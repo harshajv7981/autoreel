@@ -1,0 +1,10 @@
+[
+  {
+    "record": {"stream": "synth_sports_s11", "start_ms": -5, "end_ms": 19500, "peak_z_milli": 14200, "peak_rise_cb": 128},
+    "expect": "$.start_ms"
+  },
+  {
+    "record": {"stream": "synth_sports_s11", "start_ms": 13250, "end_ms": 19500, "peak_z_milli": 14200},
+    "expect": "peak_rise_cb"
+  }
+]
