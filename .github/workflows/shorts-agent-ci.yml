@@ -1,0 +1,49 @@
+name: Shorts agent CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'autoreel/**'
+      - 'tests/**'
+      - 'templates/**'
+      - 'config.yaml'
+      - 'requirements.txt'
+      - 'run.py'
+      - '.github/workflows/shorts-agent-ci.yml'
+  pull_request:
+    paths:
+      - 'autoreel/**'
+      - 'tests/**'
+      - 'templates/**'
+      - 'config.yaml'
+      - 'requirements.txt'
+      - 'run.py'
+      - '.github/workflows/shorts-agent-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Shorts agent tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg and a font
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest tests -q

@@ -99,14 +99,18 @@ def header(d, hook: dict, story: StatStory, accent: str, t: float):
             d.text((x, y), w, font=f, fill=col)
             x += text_w(d, w + (" " if i < len(words) - 1 else ""), f)
         y += 92
-    sub = story.subtitle
-    fs = font(36, False)
-    d.text(((W - text_w(d, sub, fs)) / 2, y + 18), sub, font=fs, fill="#A9B1C7")
+    title = "" if f"{hook['line1']} {hook['line2']}" == story.title else story.title
+    for text, fs, col in ((title, font(40), "#FFFFFF"), (story.subtitle, font(34, False), "#A9B1C7")):
+        if not text:
+            continue
+        text = fit(d, text, fs, W - 80)          # the chart always says what it measures, whatever the hook
+        d.text(((W - text_w(d, text, fs)) / 2, y + 8), text, font=fs, fill=col)
+        y += 52
 
 
 def footer(d, story: StatStory, t: float, total: float, accent: str):
     fs = font(28, False)
-    credit = f"Data: {story.licence}"
+    credit = f"Data: {story.source_name} ({story.source_url.split('//')[-1]})"
     d.text(((W - text_w(d, credit, fs)) / 2, H - 90), credit, font=fs, fill="#7D8597")
     d.rectangle([0, 0, int(W * min(1.0, t / total)), 8], fill=accent)
 
@@ -210,12 +214,12 @@ def ranking_frames(story: StatStory, hook: dict, seed: int, accent: str):
             d.text((x + 24, y + 18), num, font=font(54), fill="#0B0B0B" if top else accent)
             val = f"{fmt(value, story.unit)}"
             fv = font(46)
-            room = (W - 60) - 150 - 60 - text_w(d, val, fv) - 24
+            room = (W - 60) - 172 - 60 - text_w(d, val, fv) - 24
             fn = font(40) if text_w(d, str(name), font(40)) <= room else font(32)
-            d.text((x + 150, y + (10 if fn.size == 40 else 14)), fit(d, str(name), fn, room), font=fn,
+            d.text((x + 172, y + (10 if fn.size == 40 else 14)), fit(d, str(name), fn, room), font=fn,
                    fill="#0B0B0B" if top else "#FFFFFF")
             if detail:
-                d.text((x + 150, y + 56), fit(d, str(detail), font(26, False), room), font=font(26, False),
+                d.text((x + 172, y + 56), fit(d, str(detail), font(26, False), room), font=font(26, False),
                        fill="#1B1B1B" if top else "#A9B1C7")
             d.text((W - 90 - text_w(d, val, fv) + int((1 - a) * 700), y + 22), val, font=fv,
                    fill="#0B0B0B" if top else "#FFFFFF")

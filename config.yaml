@@ -126,7 +126,7 @@ youtube:
 
 channels:
   - name: archive-trends       # flagship: real archival footage behind what people are reading about today
-    enabled: true
+    enabled: false
     token: ./secrets/token_archive-trends.json
     playlist_id: null
     voice: >-
@@ -146,7 +146,7 @@ channels:
     tags: [history, archive footage, on this day, vintage, documentary]
 
   - name: sports-action-history   # real sports and stunts from 1900-1967 newsreels; never modern matches
-    enabled: true
+    enabled: false
     token: ./secrets/token_sports-action-history.json
     playlist_id: null
     voice: >-
@@ -197,12 +197,12 @@ channels:
     sources:
       - type: stats            # Cricsheet ball-by-ball data (credit Cricsheet in every description)
         sport: cricket
-        competitions: [ipl, t20is, odis, tests]
+        competitions: [ipl]    # not t20is, odis or tests: Cricsheet's files for those are incomplete
         gender: male
         min_balls_economy: 600 # 100 overs minimum for economy rankings
       - type: stats            # openfootball results (public domain)
         sport: football
-        leagues: [en.1, es.1, it.1, de.1]
+        leagues: [en.1, es.1, de.1]   # it.1 is skipped until openfootball adds the end of 2024/25
         first_season: 2010
     tags: [cricket stats, ipl, football stats, premier league, sports data]
 

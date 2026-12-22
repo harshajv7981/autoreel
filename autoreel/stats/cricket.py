@@ -2,6 +2,10 @@
 
 Downloads one zip per competition, loads every delivery into SQLite, then builds stories:
 run and wicket races by season, most sixes, highest scores, fastest fifties, best economy, duels.
+
+Only use competitions Cricsheet covers in full (the IPL): the titles say "of all time". Its
+international files start in late 2001 and leave out every Afghanistan men's match
+(cricsheet.org/withheld-matches), so tests, odis and t20is give wrong records.
 """
 import json
 import sqlite3
@@ -17,7 +21,9 @@ ZIPS = {"ipl": "ipl_json.zip", "tests": "tests_json.zip", "odis": "odis_json.zip
         "bbl": "bbl_json.zip", "psl": "psl_json.zip", "wpl": "wpl_json.zip"}
 NAMES = {"ipl": "IPL", "tests": "Test", "odis": "ODI", "t20is": "T20I", "bbl": "BBL", "psl": "PSL", "wpl": "WPL"}
 URL = "https://cricsheet.org/downloads/{zip}"
-SOURCE = ("Cricsheet", "https://cricsheet.org", "Data from Cricsheet (cricsheet.org)")
+SOURCE = ("Cricsheet", "https://cricsheet.org",      # the notice the licence asks for
+          "Contains information from Cricsheet, which is made available under the ODC Attribution License "
+          "(https://opendatacommons.org/licenses/by/1.0/)")
 NOT_BOWLER_WICKETS = {"run out", "retired hurt", "retired out", "obstructing the field", "retired not out"}
 
 SCHEMA = """
@@ -25,14 +31,16 @@ CREATE TABLE IF NOT EXISTS matches(id TEXT PRIMARY KEY, comp TEXT, season TEXT, 
   team1 TEXT, team2 TEXT, winner TEXT, event TEXT);
 CREATE TABLE IF NOT EXISTS balls(match_id TEXT, inning INTEGER, team TEXT, opp TEXT, seq INTEGER,
   batter TEXT, bowler TEXT, runs_bat INTEGER, runs_total INTEGER, wide INTEGER, noball INTEGER,
-  wicket_kind TEXT, player_out TEXT);
+  wicket_kind TEXT, player_out TEXT, six INTEGER);
 CREATE INDEX IF NOT EXISTS balls_m ON balls(match_id);
 """
 
 
-def season_key(s) -> str:
-    s = str(s)
-    return s if "/" not in s else s.split("/")[0]
+def season_key(info: dict, comp: str) -> str:
+    """The year it was played: Cricsheet files IPL 2008 as "2007/08". Only the BBL runs over New Year."""
+    season = str(info.get("season", ""))
+    date = (info.get("dates") or [""])[0]
+    return season.split("/")[0] if comp == "bbl" or not date else date[:4]
 
 
 def download(comp: str, cache: Path) -> Path | None:
@@ -74,11 +82,13 @@ def load_match(m: dict, mid: str, comp: str, db: sqlite3.Connection, gender: str
         return False
     teams = info.get("teams", ["?", "?"])
     db.execute("INSERT OR REPLACE INTO matches VALUES (?,?,?,?,?,?,?,?,?)",
-               (mid, comp, season_key(info.get("season", (info.get("dates") or ["?"])[0][:4])),
+               (mid, comp, season_key(info, comp),
                 (info.get("dates") or [""])[0], info.get("gender", "male"), teams[0], teams[-1],
                 (info.get("outcome") or {}).get("winner"), (info.get("event") or {}).get("name", "")))
     rows, seq = [], 0
     for i, inn in enumerate(m.get("innings", []), 1):
+        if inn.get("super_over"):          # official records don't count super overs
+            continue
         team = inn.get("team")
         opp = teams[1] if team == teams[0] else teams[0]
         for over in inn.get("overs", []):
@@ -88,8 +98,9 @@ def load_match(m: dict, mid: str, comp: str, db: sqlite3.Connection, gender: str
                 w = (d.get("wickets") or [{}])[0]
                 rows.append((mid, i, team, opp, seq, d.get("batter"), d.get("bowler"),
                              d["runs"]["batter"], d["runs"]["total"], int(ex.get("wides", 0)),
-                             int(ex.get("noballs", 0)), w.get("kind"), w.get("player_out")))
-    db.executemany("INSERT INTO balls VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                             int(ex.get("noballs", 0)), w.get("kind"), w.get("player_out"),
+                             int(d["runs"]["batter"] == 6 and not d["runs"].get("non_boundary"))))
+    db.executemany("INSERT INTO balls VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     return True
 
 
@@ -143,7 +154,7 @@ def stories(comp: str, db: sqlite3.Connection, min_balls_economy: int = 300) -> 
          "wickets", f"Most {label} wickets of all time", "Career wickets, season by season", "wickets_race")
 
     # most sixes (ranking)
-    six = _q(db, f"SELECT b.batter, COUNT(*) {join} AND b.runs_bat=6 GROUP BY 1 ORDER BY 2 DESC LIMIT 10", (comp,))
+    six = _q(db, f"SELECT b.batter, COUNT(*) {join} AND b.six=1 GROUP BY 1 ORDER BY 2 DESC LIMIT 10", (comp,))
     if six:
         out.append(StatStory(
             id=f"ck:{comp}:sixes:{tag}", kind="ranking", title=f"Most sixes in {label} history",
