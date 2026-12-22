@@ -7,8 +7,9 @@ paths:
   state_db: ./data/autoreel.db
 
 llm:
-  provider: anthropic          # anthropic (Claude API) | ollama (local, free) | none (templates only)
-  # Claude: set the key as an environment variable, never in this file:  export ANTHROPIC_API_KEY=...
+  # claude_code (your Claude login, own use only) | anthropic (Claude API key) | ollama (local, free) | none (templates)
+  provider: claude_code
+  # anthropic: set the key as an environment variable, never in this file:  export ANTHROPIC_API_KEY=...
   anthropic_text_model: claude-sonnet-5-5    # captions, hooks, trend planning
   anthropic_vision_model: claude-haiku-5-5   # rates frames of candidate moments (runs most often)
   max_tokens: 1500
@@ -71,7 +72,7 @@ compose:
 
 visuals:                       # AI-made scenes around the real footage and stats ("mixed" mode)
   enabled: true
-  # motion: Claude designs each scene, drawn in code as flat shapes + type (uses your Claude key only)
+  # motion: Claude designs each scene, drawn in code as flat shapes + type (needs only Claude)
   # illustration: motion scenes over illustrated backdrops from Gemini (needs GEMINI_API_KEY)
   provider: motion
   # stylized: never photoreal, so no AI disclosure is needed (no label on the video)

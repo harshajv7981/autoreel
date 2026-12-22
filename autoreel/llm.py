@@ -1,7 +1,11 @@
 """LLM providers. Default is Ollama on your own machine: free, private, no sign-up."""
 import base64
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -91,7 +95,6 @@ class AnthropicLLM(NullLLM):
     JSON_SYSTEM = "Reply with a single JSON object only. No prose before or after it, no code fences."
 
     def __init__(self, cfg):
-        import os
         self.text_model = cfg.get("anthropic_text_model") or cfg.get("anthropic_model") or "claude-sonnet-5-5"
         self.vision_model = cfg.get("anthropic_vision_model") or self.text_model
         self.temperature = cfg.get("temperature", 0.8)
@@ -142,10 +145,55 @@ class AnthropicLLM(NullLLM):
         return self._call(self.vision_model, blocks + [{"type": "text", "text": prompt}], as_json)
 
 
+class ClaudeCodeLLM(AnthropicLLM):
+    """Claude through the Claude Code program you're signed in to, using your own plan instead of an API key.
+
+    Runs the official `claude` command and never reads its login. For your own use only: Anthropic
+    doesn't allow serving other people from a personal plan.
+    """
+    name = "claude_code"
+
+    def __init__(self, cfg):
+        self.text_model = cfg.get("anthropic_text_model") or "claude-sonnet-5-5"
+        self.vision_model = cfg.get("anthropic_vision_model") or self.text_model
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        self._ok = bool(shutil.which("claude"))
+        if not self._ok:
+            log.warning("the claude command is not installed - falling back to motion scores and caption templates")
+
+    def _call(self, model, content, as_json):
+        if not self._ok:
+            return None
+        # A key in the environment would be billed instead of the plan.
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        cmd = ["claude", "-p", "--model", model, "--tools", "", "--safe-mode", "--strict-mcp-config",
+               "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json",
+               "--verbose", "--system-prompt", self.JSON_SYSTEM if as_json else "Reply with the answer only."]
+        message = {"type": "user", "message": {"role": "user", "content": content}}
+        try:
+            r = subprocess.run(cmd, input=json.dumps(message) + "\n", capture_output=True, text=True,
+                               encoding="utf-8", env=env, cwd=tempfile.gettempdir(), timeout=180)
+            out = json.loads(r.stdout.strip().splitlines()[-1])
+        except (OSError, subprocess.TimeoutExpired, IndexError, ValueError) as e:
+            log.warning("Claude Code call failed (%s): %s", model, e)
+            return None
+        if out.get("is_error") or not isinstance(out.get("result"), str):
+            log.warning("Claude Code call failed (%s): %s", model, out.get("result") or out.get("subtype"))
+            return None
+        u = out.get("usage") or {}
+        self.usage["calls"] += 1
+        self.usage["input_tokens"] += sum(u.get(k) or 0 for k in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        self.usage["output_tokens"] += u.get("output_tokens") or 0
+        return out["result"]
+
+
 def make_llm(cfg):
     provider = (cfg.provider or "none").lower()
     if provider == "ollama":
         return OllamaLLM(cfg)
+    if provider == "claude_code":
+        return ClaudeCodeLLM(cfg)
     if provider == "anthropic":
         return AnthropicLLM(cfg)
     return NullLLM()

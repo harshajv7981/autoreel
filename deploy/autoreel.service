@@ -9,7 +9,7 @@ ExecStart=/usr/bin/python3 /opt/autoreel/run.py daemon --every 60
 Restart=on-failure
 RestartSec=300
 User=autoreel
-# Put ANTHROPIC_API_KEY=sk-ant-... in this file (chmod 600) so the daemon can reach Claude
+# With llm.provider: anthropic, put ANTHROPIC_API_KEY=sk-ant-... in this file (chmod 600)
 # (and GEMINI_API_KEY=... only if visuals.provider is "illustration")
 EnvironmentFile=/opt/autoreel/secrets/env
 
