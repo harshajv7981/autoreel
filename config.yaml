@@ -205,7 +205,7 @@ channels:
         sport: football
         leagues: [en.1, es.1, de.1]   # it.1 is skipped until openfootball adds the end of 2024/25
         first_season: 2010
-    tags: [cricket stats, ipl, football stats, premier league, sports data]
+    tags: [sports data]      # the sport and competition are added to each Short
 
   - name: classic-comedy
     enabled: false

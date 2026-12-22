@@ -98,7 +98,7 @@ def make(agent, ch, spec, need: int) -> int:
         if agent.scenes.roll(ch, "stats_share", seed):
             sec = agent.scenes.intro_seconds(ch, seed)
             if duration(out) + sec <= cfg.shorts.get("max_seconds", 58):
-                scene = agent.scenes.make(ch, "stats opener", [copy["hook_line1"], copy["hook_line2"], st.competition],
+                scene = agent.scenes.make(ch, "stats opener", [copy["hook_line1"], copy["hook_line2"], st.keywords[0].upper()],
                                           f"{st.title} {st.subtitle} {st.facts}", seed, out.with_suffix(".scene.mp4"), sec)
             if scene:
                 body = out.with_suffix(".body.mp4")
@@ -106,18 +106,19 @@ def make(agent, ch, spec, need: int) -> int:
                 visuals.prepend(scene.path, body, out, cfg)
                 body.unlink(missing_ok=True)
                 scene.path.unlink(missing_ok=True)
+        tags = [f"{st.sport} stats", st.keywords[0], st.sport, *ch.tags]     # one channel, two sports
         ai_media = scene.ai_media if scene else visuals.NONE
         sid = db.upsert_source(item, "ok", "statistics (facts are not copyrighted)", str(out))
         meta = {"title": copy["title"], "hook": [copy["hook_line1"], copy["hook_line2"]],
                 "keyword": copy.get("keyword"), "beats": [], "copy_source": copy.get("source"),
                 "packaging_score": copy.get("score"), "alternates": copy.get("alternates", []),
-                "description": copywriter.description(copy, item, None, list(ch.tags), topic.url if topic else None)
+                "description": copywriter.description(copy, item, None, tags, topic.url if topic else None)
                 .replace("Footage is original archival film; edited for this channel (cut, reframed, captioned).",
                          "Animated chart made from match data. No match footage, photos or logos are used.")
                 + (f"\n\n{visuals.note(ai_media)}" if visuals.note(ai_media) and
                    visuals.settings(cfg, ch).get("describe", True) else ""),
                 "ai_media": ai_media, "scenes": [scene.look] if scene else [], "variety_note": similar,
-                "tags": list(ch.tags) + st.keywords[:2], "audio": "sfx", "source_title": st.title,
+                "tags": tags, "audio": "sfx", "source_title": st.title,
                 "source_url": st.source_url, "licence": st.licence, "stat_kind": st.kind,
                 "topic": topic.to_json() if topic else None}
         status = "review" if cfg.review.require_approval else "approved"

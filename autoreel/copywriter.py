@@ -19,6 +19,8 @@ BANNED = [
     "sit back", "get ready", "nothing short of", "showcases", "showcasing", "iconic", "legendary",
     "ai", "artificial intelligence", "generated",
 ]
+LEAD_CLAIM = re.compile(r"\b(nobody|no one|no-one|none|not|isn't|aren't|nothing)\b[^.!?]{0,25}\b(close|near)\b"
+                        r"|\b(by a mile|miles ahead|untouchable|unbeatable|unreachable|runaway)\b")
 MAX_EMOJI = 1
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 
@@ -57,6 +59,8 @@ def lint(copy: dict, facts: str) -> list[str]:
     for b in BANNED:
         if re.search(rf"(?<![a-z]){re.escape(b)}(?![a-z])", low):
             problems.append(f"remove the phrase {b!r}")
+    if LEAD_CLAIM.search(low):
+        problems.append("don't judge how big a lead is ('nobody is close'): give both numbers instead")
     if "—" in everything or " -- " in everything:
         problems.append("no em dashes")
     if len(EMOJI.findall(everything)) > MAX_EMOJI:
@@ -100,6 +104,18 @@ def lint(copy: dict, facts: str) -> list[str]:
 FOOTAGE = "REAL archival\npublic-domain footage for viewers in the US and UK"
 CHARTS = "animated\ncharts made from real cricket and football results, with no match footage"
 
+FOOTAGE_EXAMPLES = '''"The nuclear test that accidentally vaporized an island",
+"Why this bridge was built to sway", "The airship that crossed the Atlantic before planes could".'''
+CHART_EXAMPLES = '''"The bowler with 300 wickets and no trophy",
+"Two batters, one run apart after 15 seasons", "The 12-ball fifty that still leads the list".
+The two hook lines must read as one complete phrase that makes sense to someone who has not seen the title,
+and say what is being counted (runs, wickets, sixes, goals, points).
+Good hooks: "357 sixes / and still number one", "7,329 runs / only gets you second".
+Bad hooks: "One Man Owns" (owns what?), "RG Sharma's gap" (unclear), "Huge run pile" (nobody talks like that).
+Never say how big or small a lead is ("nobody is close", "miles ahead"): give both numbers and let viewers judge.
+Make the 4 options different in shape: the record itself, a comparison of two names, a surprising detail lower
+down the list, a plain question the chart answers. Don't reuse the wording of these examples.'''
+
 PROMPT = """You write the packaging and captions for a YouTube Shorts channel that posts {posts}. There is no voice-over: on-screen text tells the story.
 Channel voice: {voice}
 
@@ -109,8 +125,7 @@ SOURCE FACTS (the only facts you may use; never invent names, dates, numbers or 
 - What the video shows: {what}
 {topic}
 Packaging that works: a specific subject + a surprising true detail, so the viewer needs to see what happens.
-Pattern examples (style only, not facts): "The nuclear test that accidentally vaporized an island",
-"Why this bridge was built to sway", "The airship that crossed the Atlantic before planes could".
+Pattern examples (style only, not facts): {examples}
 
 Return JSON with:
 "options": 4 different packaging options, each {{"hook_line1": 2-5 words, "hook_line2": 2-5 words,
@@ -190,7 +205,8 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
         facts += f" {topic.title} {topic.why} {topic.facts}"
     feedback = ""
     for i in range(attempts):
-        raw = llm.text(PROMPT.format(posts=CHARTS if item.source == "stats" else FOOTAGE, voice=voice, title=item.title, year=item.year or "unknown",
+        raw = llm.text(PROMPT.format(posts=CHARTS if item.source == "stats" else FOOTAGE,
+                                     examples=CHART_EXAMPLES if item.source == "stats" else FOOTAGE_EXAMPLES, voice=voice, title=item.title, year=item.year or "unknown",
                                      notes=item.text[:600] or "none",
                                      what=judged.get("what_happens") or "not available",
                                      topic=topic_block(topic), feedback=feedback), as_json=True)

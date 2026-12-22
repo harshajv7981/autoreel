@@ -150,7 +150,7 @@ def test_stats_channel_cycle(project, tmp_path, monkeypatch):
     cfg_path = project / "config.yaml"
     data = yaml.safe_load(cfg_path.read_text())
     data["channels"] = [{"name": "stats", "enabled": True, "token": "./secrets/t.json", "longform": False,
-                         "voice": "plain", "clip_seconds": [15, 45], "buffer": 2, "tags": ["cricket stats"],
+                         "voice": "plain", "clip_seconds": [15, 45], "buffer": 2, "tags": ["sports data"],
                          "sources": [{"type": "stats", "sport": "cricket", "competitions": ["ipl"],
                                       "use_trends": False, "min_balls_economy": 60}]}]
     cfg_path.write_text(yaml.safe_dump(data))
@@ -162,6 +162,7 @@ def test_stats_channel_cycle(project, tmp_path, monkeypatch):
     rows = a.db.clips("review")
     meta = json.loads(rows[0]["meta"])
     assert "Cricsheet" in meta["description"] and "No match footage" in meta["description"]
+    assert "#CricketStats #Ipl #Cricket" in meta["description"] and "football stats" not in meta["tags"]
     assert a.fill_channel(cfg.channels[0]) == 0               # buffer full, nothing duplicated
     from autoreel.longform import build_weekly
     for r in rows:
