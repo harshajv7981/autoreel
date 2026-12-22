@@ -397,11 +397,37 @@ changes what resolves; the differences aren't traced further, because this detec
 a fixture that YOLOE will replace.
 
 **YOLOE** (`detector.kind: "yoloe"`, `refpipe/yoloe.py`) is in, on CPU. It finds the
-category's classes from the blueprint's prompts and names no SKU, so it is scored on
-`detections.jsonl`, not on events. So far it has only seen a drawn keyboard and a desk
-composed from product pictures: there it found the keyboard, mouse and headset, missed the
-monitor and called a game controller a mouse. That says it is wired up right, not how
-well it finds real gear; recall per class needs a real, labelled desk recording.
+category's classes from text prompts and names no SKU, so it is scored on
+`detections.jsonl`, not on events.
+
+With no labelled desk recording yet, it was measured on 790 labelled photos from Open
+Images (validation and test, CC BY 2.0, a seeded sample of up to 150 per class). Recall
+counts items that are not occluded, not cut off and at least 5% of the picture's width on
+their short side; a hit is the right class at IoU 0.5. The blueprint's own prompts
+("mechanical keyboard", "gaming mouse") did badly, and plain words with a few synonyms did
+much better. The wordings were picked on half the photos and the gains held on the other half.
+The table is all photos, at the 0.35 qualification gate and at the detector's 0.10 floor.
+
+| Class | Items | Recall at 0.35, blueprint prompts | Recall at 0.35 | Recall at 0.10 | Precision at 0.35 |
+| --- | --- | --- | --- | --- | --- |
+| mechanical_keyboard | 95 | 0.18 | 0.83 | 0.91 | 0.84 |
+| gaming_mouse | 92 | 0.57 | 0.85 | 0.89 | 0.89 |
+| ball | 114 | 0.25 | 0.78 | 0.82 | 0.99 |
+| monitor | 120 | 0.09 | 0.31 | 0.87 | 0.84 |
+| microphone | 89 | 0.45 | 0.46 | 0.57 | 0.71 |
+| headset | 103 | 0.17 | 0.18 | 0.30 | 0.50 |
+
+So no class reaches the P1 line of 0.90 at the gate. Monitors are found but scored low, so
+the gate needs a threshold per class. Headsets and microphones are really missed, though
+Open Images counts earbuds and loose cables as headphones, which makes headset look worse
+than it is. Gaming chair, controller, webcam, boot, jersey and glove aren't measured. These
+are photos, not a stream, so this doesn't replace the P1 number.
+
+It also ran through the whole pipeline on a 7-minute 1080p keyboard review (CC BY-SA 4.0).
+In 20 sampled frames every keyboard box was on a keyboard, held up, tilted or on a web
+page. It also called the body of the reviewer's microphone a webcam in most frames. On a
+second clip it boxed laptop keyboards as mechanical_keyboard: telling those apart is left
+to stage 2.
 
 ## Piece 7: the audio energy signal
 

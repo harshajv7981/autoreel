@@ -42,13 +42,14 @@ def keyboard_frame():
 
 def test_every_product_class_has_a_prompt():
     enum = schemas.validator("detection").evolve(schema={"$ref": "defs.schema.json#/$defs/product_class"})
-    names = [c for classes in yoloe.CLASSES.values() for c in classes]
-    assert len(set(names)) == 12 and all(enum.is_valid(n) for n in names)
-    with np.load(yoloe.PROMPTS) as f:
-        assert f["names"].tolist() == names and f["embeddings"].shape == (1, 12, 512)
+    classes = [c for group in yoloe.PROMPTS.values() for c in group]
+    assert len(set(classes)) == 12 and all(enum.is_valid(c) for c in classes)
+    words = [w for group in yoloe.PROMPTS.values() for ws in group.values() for w in ws]
+    with np.load(yoloe.EMBEDDINGS) as f:
+        assert f["names"].tolist() == words and f["embeddings"].shape == (1, len(words), 512)
 
 
-def test_boxes_are_doubled_and_clamped_to_the_frame():
+def test_boxes_are_doubled_clamped_and_merged():
     det = yoloe.YoloeDetector.__new__(yoloe.YoloeDetector)
     det.w, det.h, det.conf = 1280, 720, 0.1
     seen = {}
@@ -56,14 +57,18 @@ def test_boxes_are_doubled_and_clamped_to_the_frame():
     def predict(img, **kw):
         seen.update(kw, pixel=img[0, 0].tolist())
         return [SimpleNamespace(boxes=SimpleNamespace(
-            xyxy=np.array([[600.0, 300.0, 645.0, 361.0], [10.2, 20.0, 60.0, 50.4], [640.0, 5.0, 641.0, 9.0]]),
-            conf=np.array([0.5, 0.876, 0.9]), cls=np.array([1.0, 0.0, 0.0])))]
+            xyxy=np.array([[600.0, 300.0, 645.0, 361.0], [10.2, 20.0, 60.0, 50.4], [640.0, 5.0, 641.0, 9.0],
+                           [11.0, 20.0, 60.0, 50.0], [10.0, 20.0, 60.0, 50.0]]),
+            conf=np.array([0.5, 0.876, 0.9, 0.4, 0.3]), cls=np.array([2.0, 0.0, 0.0, 1.0, 2.0])))]
 
-    det.model = SimpleNamespace(predict=predict, names={0: "headset", 1: "monitor"})
+    det.classes = {"headset": "headset", "headphones": "headset", "screen": "monitor"}
+    det.model = SimpleNamespace(predict=predict, names=dict(enumerate(det.classes)))
     rgb = np.zeros((360, 640, 3), np.uint8)
     rgb[0, 0] = (1, 2, 3)
     got = [(d.cls, d.box, d.confidence_milli, d.sku_id, d.truth) for d in det.detect(Frame(0, 1280, 720, half_rgb=rgb))]
-    assert got == [("headset", (20, 40, 100, 61), 876, None, None), ("monitor", (1200, 600, 80, 120), 500, None, None)]
+    # the second headset wording boxed the same item, so it is dropped; the monitor there is not
+    assert got == [("headset", (20, 40, 100, 61), 876, None, None), ("monitor", (20, 40, 100, 60), 300, None, None),
+                   ("monitor", (1200, 600, 80, 120), 500, None, None)]
     assert seen["pixel"] == [3, 2, 1] and seen["conf"] == 0.1  # BGR in, the configured floor
 
 

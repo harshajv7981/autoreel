@@ -4,10 +4,11 @@ It finds the category's product classes in each kept frame. It names no SKU (tha
 the stage-2 resolver's job, P2), so its crops can't vote yet and no product event comes
 out: read detections.jsonl for what it found.
 
-The prompts are the class names with spaces ("mechanical keyboard"), as in the
-blueprint. Their text embeddings are in yoloe_prompts.npz, so a run needs neither the
-250 MB text encoder nor the CLIP package. To rebuild that file after changing the
-classes, in a folder the encoder may be downloaded to:
+The prompts are plain words, several per class where that finds more. The blueprint's own
+names ("mechanical keyboard") did far worse on real photos: see the P1 plan, piece 8.
+Their text embeddings are in yoloe_prompts.npz, so a run needs neither the 250 MB text
+encoder nor the CLIP package. To rebuild that file after changing the prompts, in a
+folder the encoder may be downloaded to:
 
     pip install git+https://github.com/ultralytics/CLIP.git
     python -m livecart.bench.harness.refpipe.yoloe
@@ -22,17 +23,32 @@ import numpy as np
 
 from ...common import canonical
 from .detector import Context, Detection, Frame
+from .tracker import iou_ppm
 
 # YOLOE-26 large, about 80 MB, downloaded on first use from ultralytics' GitHub releases.
 # A .pt file runs code when it loads, so only this exact file is accepted.
 WEIGHTS = Path(__file__).resolve().parents[3] / "models" / "yoloe-26l-seg.pt"
 WEIGHTS_SHA256 = "a612d2d505f24e14d87ec82d688b823b6cb600646664f16125ce6c84ce360da9"
-PROMPTS = Path(__file__).with_name("yoloe_prompts.npz")
-CLASSES = {
-    "gear": ["mechanical_keyboard", "gaming_mouse", "headset", "microphone", "gaming_chair", "monitor",
-             "controller", "webcam"],
-    "sports": ["football_boot", "jersey", "goalkeeper_glove", "ball"],
+EMBEDDINGS = Path(__file__).with_name("yoloe_prompts.npz")
+PROMPTS = {  # category -> class -> wordings
+    "gear": {
+        "mechanical_keyboard": ["keyboard", "laptop keyboard"],
+        "gaming_mouse": ["mouse"],
+        "headset": ["headset", "headphones", "earphones"],
+        "microphone": ["microphone", "mic"],
+        "gaming_chair": ["gaming chair"],
+        "monitor": ["monitor", "television", "screen", "computer monitor"],
+        "controller": ["game controller"],
+        "webcam": ["webcam"],
+    },
+    "sports": {
+        "football_boot": ["football boot"],
+        "jersey": ["jersey"],
+        "goalkeeper_glove": ["goalkeeper glove"],
+        "ball": ["soccer ball"],
+    },
 }
+SAME_ITEM_PPM = 600_000  # two boxes of one class overlapping more than this are one item
 
 
 def load_weights():
@@ -61,32 +77,37 @@ class YoloeDetector:
     def __init__(self, cfg: dict, ctx: Context):
         import torch
 
-        classes = CLASSES[ctx.category]
-        with np.load(PROMPTS, allow_pickle=False) as f:
-            rows = [f["names"].tolist().index(c) for c in classes]
+        self.classes = {word: cls for cls, words in PROMPTS[ctx.category].items() for word in words}
+        with np.load(EMBEDDINGS, allow_pickle=False) as f:
+            rows = [f["names"].tolist().index(word) for word in self.classes]
             pe = f["embeddings"][:, rows]
         self.model = load_weights()
-        self.model.set_classes(classes, torch.from_numpy(pe))
+        self.model.set_classes(list(self.classes), torch.from_numpy(pe))
         self.conf = cfg["detector"]["min_confidence_milli"] / 1000
         self.w, self.h = ctx.width, ctx.height
 
     def detect(self, frame: Frame) -> list[Detection]:
         bgr = np.ascontiguousarray(frame.half_rgb[..., ::-1])  # ultralytics takes arrays as BGR
         boxes = self.model.predict(bgr, imgsz=640, conf=self.conf, verbose=False)[0].boxes
-        out = []
+        found = []
         for (x0, y0, x1, y1), conf, cls in zip(boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.tolist(),
                                                strict=True):
             x, y = max(0, round(2 * x0)), max(0, round(2 * y0))
             w, h = min(self.w, round(2 * x1)) - x, min(self.h, round(2 * y1)) - y
             if w > 0 and h > 0:
-                out.append(Detection(self.model.names[int(cls)], (x, y, w, h), round(conf * 1000), None))
+                name = self.classes[self.model.names[int(cls)]]
+                found.append(Detection(name, (x, y, w, h), round(conf * 1000), None))
+        out: list[Detection] = []  # two wordings can box one item: keep the surest
+        for d in sorted(found, key=lambda d: -d.confidence_milli):
+            if not any(o.cls == d.cls and iou_ppm(o.box, d.box) > SAME_ITEM_PPM for o in out):
+                out.append(d)
         return sorted(out, key=lambda d: (d.box[1], d.box[0], d.cls))
 
 
 def build_prompts() -> None:
-    names = [c for classes in CLASSES.values() for c in classes]
-    pe = load_weights().get_text_pe([n.replace("_", " ") for n in names])
-    np.savez(PROMPTS, embeddings=pe.cpu().numpy().astype(np.float32), names=np.array(names))
+    names = [w for classes in PROMPTS.values() for words in classes.values() for w in words]
+    pe = load_weights().get_text_pe(names)
+    np.savez(EMBEDDINGS, embeddings=pe.cpu().numpy().astype(np.float32), names=np.array(names))
 
 
 if __name__ == "__main__":

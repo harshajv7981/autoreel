@@ -501,7 +501,7 @@ qualify on geometry alone (size and the frame edge).
   only understands the synthetic colours; it is there to show the rest of the pipeline
   running on a detector's output.
 - `"yoloe"` (`refpipe/yoloe.py`): the real one, YOLOE-26 large at 640 px, prompted with
-  the category's class names. It drops boxes under `min_confidence_milli` (100). It
+  plain words for the category's classes (recall per class is in the P1 plan, piece 8). It drops boxes under `min_confidence_milli` (100). It
   names no SKU (that is stage 2, P2), so no product event comes out yet; look at
   `detections.jsonl`. It takes about 0.14 s a frame on an M4's CPU. It reads the half-resolution
   frame, so record at 1280 px wide or more.
