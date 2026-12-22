@@ -417,8 +417,18 @@ The table is all photos, at the 0.35 qualification gate and at the detector's 0.
 | microphone | 89 | 0.45 | 0.46 | 0.57 | 0.71 |
 | headset | 103 | 0.17 | 0.18 | 0.30 | 0.50 |
 
-So no class reaches the P1 line of 0.90 at the gate. Monitors are found but scored low, so
-the gate needs a threshold per class. Headsets and microphones are really missed, though
+So no class reaches the P1 line of 0.90 at a single 0.35 gate. Monitors are found but
+scored low, so YOLOE has its own cutoffs per class (`class_min_confidence`): the best
+recall that keeps precision at 0.75 on half the photos, else 0.35. On the other half:
+
+| Class | Cutoff | Recall, 0.35 to cutoff | Precision, 0.35 to cutoff |
+| --- | --- | --- | --- |
+| monitor | 0.10 | 0.33 to 0.86 | 0.86 to 0.74 |
+| ball | 0.25 | 0.76 to 0.80 | 0.98 to 0.97 |
+| mechanical_keyboard | 0.30 | 0.77 to 0.77 | 0.86 to 0.83 |
+
+Mouse gains nothing from a lower cutoff at that precision, and headset and microphone
+never reach 0.75, so they stay at 0.35. Headsets and microphones are really missed, though
 Open Images counts earbuds and loose cables as headphones, which makes headset look worse
 than it is. Gaming chair, controller, webcam, boot, jersey and glove aren't measured. These
 are photos, not a stream, so this doesn't replace the P1 number.
@@ -428,6 +438,14 @@ In 20 sampled frames every keyboard box was on a keyboard, held up, tilted or on
 page. It also called the body of the reviewer's microphone a webcam in most frames. On a
 second clip it boxed laptop keyboards as mechanical_keyboard: telling those apart is left
 to stage 2.
+
+**The sharpness gate is now what stops real crops.** Of the review's 104 keyboard boxes 17
+qualify: 36 fail on blur, 28 on size, 16 on the frame edge and 7 on confidence. Some of the
+blur rejects are motion or focus blur, but others are dark keyboards that a person can read
+easily. In the photos, 19% to 47% of clearly visible items per class fall under the
+Laplacian variance of 120. (Blur also stops 205 of its 222 monitor boxes, mostly rightly:
+it is one switched-off monitor, out of focus behind the reviewer.) The 120 is the
+blueprint's figure and needs setting again on real crops.
 
 ## Piece 7: the audio energy signal
 

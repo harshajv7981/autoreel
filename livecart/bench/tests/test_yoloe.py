@@ -9,7 +9,7 @@ from livecart.bench.common import canonical, schemas
 from livecart.bench.harness.refpipe import pipeline as P
 from livecart.bench.harness.refpipe import yoloe
 from livecart.bench.harness.refpipe.config import make_config
-from livecart.bench.harness.refpipe.detector import Context, Frame, make_detector
+from livecart.bench.harness.refpipe.detector import Context, Detection, Frame, make_detector
 
 from .conftest import labels_of
 
@@ -79,6 +79,19 @@ def test_oracle_detections_are_written(gear_recording, tmp_path):
         schemas.validate("detection", d)
         assert d["detector"] == "oracle" and d["label_id"] and d["sku_id"]
     assert len(found) == next(iter(result["summary"].values()))["detections"] > 0
+
+
+def test_a_class_can_have_its_own_confidence_cutoff(gear_recording, tmp_path, monkeypatch):
+    found = [Detection(cls, (200, 100, 200, 200), conf, None)
+             for cls, conf in (("monitor", 100), ("monitor", 99), ("headset", 349), ("headset", 350))]
+    fake = SimpleNamespace(name="yoloe", has_truth=False, needs_half_rgb=False, gate_reason="g",
+                           class_min_confidence={"monitor": 100},
+                           detect=lambda f: found)
+    monkeypatch.setattr(P, "make_detector", lambda cfg, ctx: fake)
+    cfg = make_config({**CFG, "qualify": {"source": "pixels", "min_laplacian_var": 0}})
+    result = P.run([P.StreamInput(gear_recording, labels_of(gear_recording))], tmp_path, cfg, "0" * 40)
+    s = next(iter(result["summary"].values()))
+    assert s["detections"] > 0 and s["rejected_confidence"] * 2 == s["detections"]  # the 99 and the 349
 
 
 def test_wrong_weights_are_refused(tmp_path, monkeypatch):

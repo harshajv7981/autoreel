@@ -272,7 +272,9 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:  # no labels: geometry is all there is
                 clean = min(w, h) >= min_side and not (x <= 0 or y <= 0 or x + w >= width or y + h >= height)
             if pixels:
-                verdict = qualify.judge(det.box, det.confidence_milli, full, qcfg, min_side)
+                least = detector.class_min_confidence.get(det.cls, qcfg["min_confidence_milli"])
+                verdict = qualify.judge(det.box, det.confidence_milli, full,
+                                        {**qcfg, "min_confidence_milli": least}, min_side)
                 ok = verdict.qualified
                 if not ok:
                     counts[f"rejected_{verdict.reason}"] += 1

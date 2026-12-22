@@ -73,6 +73,9 @@ class YoloeDetector:
     # 1280 px wide lose detail; decode full RGB if the corpus has any
     needs_half_rgb = True
     gate_reason = "yoloe_gate"
+    # The best recall that keeps precision at 0.75 on labelled photos (P1 plan, piece 8).
+    # They belong to these weights and prompts: measure again when either changes.
+    class_min_confidence = {"mechanical_keyboard": 300, "monitor": 100, "ball": 250}
 
     def __init__(self, cfg: dict, ctx: Context):
         import torch

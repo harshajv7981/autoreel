@@ -73,6 +73,7 @@ class Detector(Protocol):
     has_truth: bool  # detections carry Truth
     needs_half_rgb: bool  # the pipeline must decode a half-resolution RGB frame
     gate_reason: str  # the reason logged when a voted SKU passes the SKU gate
+    class_min_confidence: dict[str, int]  # in thousandths; replaces qualify.min_confidence_milli for a class
 
     def detect(self, frame: Frame) -> list[Detection]: ...
 
@@ -92,6 +93,7 @@ class OracleDetector:
     has_truth = True
     needs_half_rgb = False
     gate_reason = "oracle_gate"
+    class_min_confidence = {}
 
     def __init__(self, cfg: dict, ctx: Context):
         self.oracle = Oracle(ctx.products, ctx.width, ctx.height, cfg["oracle"])
@@ -115,6 +117,7 @@ class SynthColourDetector:
     has_truth = False
     needs_half_rgb = True
     gate_reason = "colour_gate"
+    class_min_confidence = {}
 
     def __init__(self, cfg: dict, ctx: Context):
         from ...replay.synth.generate import SKUS

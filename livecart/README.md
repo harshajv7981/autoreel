@@ -527,7 +527,8 @@ python -m livecart.bench.harness.refpipe REC_DIR --labels LABELS_DIR --out /tmp/
 With `"qualify": {"source": "pixels"}` (`refpipe/qualify.py`) a crop qualifies when its
 box's short side is at least `min_box_short_side_px` (blueprint 96), the box doesn't
 touch the frame edge (`edge_margin_px`, default 0), the detector's confidence is at
-least `min_confidence_milli` (350), and the 3x3 Laplacian of the full-resolution grey
+least `min_confidence_milli` (350; YOLOE replaces it for some classes, see
+`class_min_confidence` in `refpipe/yoloe.py`), and the 3x3 Laplacian of the full-resolution grey
 crop has a variance of at least `min_laplacian_var` (120). The first gate that fails is
 counted in `summary.json` (`rejected_small`, `_edge`, `_confidence`, `_blur`). The
 full-resolution frames come from a second decode per segment, which only runs with this
