@@ -103,6 +103,9 @@ def header(d, hook: dict, story: StatStory, accent: str, t: float):
     for text, fs, col in ((title, font(40), "#FFFFFF"), (story.subtitle, font(34, False), "#A9B1C7")):
         if not text:
             continue
+        for size in (32, 26):
+            if text_w(d, text, fs) > W - 80:
+                fs = font(size)
         text = fit(d, text, fs, W - 80)          # the chart always says what it measures, whatever the hook
         d.text(((W - text_w(d, text, fs)) / 2, y + 8), text, font=fs, fill=col)
         y += 52
@@ -161,7 +164,7 @@ def bar_race_frames(story: StatStory, hook: dict, seed: int, accent: str):
             length = max(6, (x1 - x0 - 220) * v[e] / vmax)
             col = color_for(names[e])
             d.rounded_rectangle([x0, y, x0 + length, y + bar_h], radius=14, fill=col)
-            fn = font(40)
+            fn = font(40) if text_w(d, names[e], font(40)) <= length - 40 else font(32)
             nm = fit(d, names[e], fn, max(10, length - 30)) if length > 260 else ""
             if nm:
                 d.text((x0 + 22, y + 20), nm, font=fn, fill="#0B0B0B")

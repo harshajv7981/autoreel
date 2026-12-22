@@ -13,7 +13,7 @@ from autoreel.config import load_config
 from autoreel.db import DB
 from autoreel.ff import duration, probe
 from autoreel.sources.base import SourceItem
-from autoreel.stats import cricket, football, maker, render
+from autoreel.stats import cricket, football, maker, ranking, render
 from autoreel.trends import Topic
 from tests.cricsheet_fixture import make_zip
 
@@ -77,6 +77,44 @@ def test_football_totals_leave_out_the_running_season(tmp_path, monkeypatch):
     f.write_text(json.dumps({"matches": data["matches"][:3]}))
     race = next(s for s in football.stories("en.1", cache, 2010) if ":alltime" in s.id)
     assert race.steps == ["2010/11", "2011/12"]
+
+
+def test_a_top_ten_never_drops_some_of_a_tie():
+    base = dict(sport="cricket", competition="ipl")
+    def names(values):
+        got = ranking([(f"p{i}", v, "") for i, v in enumerate(values)], base, "id", "t", "s", "runs", "x")
+        return [v for _, v, _ in got[0].ranking] if got else None
+    assert names([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0]) == [9, 8, 7, 6, 5, 4, 3, 2, 1]
+    assert names([9, 8, 7, 6, 5, 4, 3, 2, 1, 1]) == [9, 8, 7, 6, 5, 4, 3, 2, 1, 1]
+    assert names([9, 8] + [1] * 12) is None                       # two names and a crowd is no chart
+
+
+def test_unbeaten_runs_cross_seasons_but_not_a_relegation():
+    def m(home, hg, ag, away):
+        return {"home": home, "away": away, "hg": hg, "ag": ag}
+    seasons = {"2010-11": [m("A", 0, 1, "B"), m("A", 1, 0, "B"), m("C", 1, 0, "B")],
+               "2011-12": [m("A", 2, 2, "B")], "2012-13": [m("C", 1, 0, "B"), m("A", 3, 0, "B")]}
+    got = football.streaks(seasons, list(seasons), lambda f, a: f >= a)
+    assert ("A", 3, "2010/11 to 2012/13") in got                  # a draw keeps it going
+    assert [r for r in got if r[0] == "C"] == [("C", 1, "2010/11"), ("C", 1, "2012/13")]
+
+
+def test_ducks_fours_and_an_old_cache(tmp_path):
+    db = sqlite3.connect(":memory:")
+    db.executescript(cricket.SCHEMA.replace(", four INTEGER", ""))
+    db.execute("INSERT INTO matches(id, comp) VALUES ('ipl:gone', 'ipl')")
+    assert cricket.load_zip(make_zip(tmp_path / "ipl.zip"), "ipl", db) == 18           # loaded afresh
+    assert db.execute("SELECT COUNT(*) FROM matches WHERE id='ipl:gone'").fetchone() == (0,)
+    db.executescript("DELETE FROM balls; DELETE FROM matches;")
+    def ball(batter, runs, out=None, **extra):
+        return {"batter": batter, "bowler": "Z", "runs": {"batter": runs, "total": runs, **extra},
+                **({"wickets": [{"kind": "run out", "player_out": out}]} if out else {})}
+    balls = [ball("A", 4), ball("A", 4, non_boundary=True)] + [ball("A", 1, out=f"never faced {i}") for i in range(5)]
+    cricket.load_match({"info": {"dates": ["2024-04-01"], "teams": ["X", "Y"]},
+                        "innings": [{"team": "X", "overs": [{"deliveries": balls}]}]}, "ipl:1", "ipl", db)
+    assert db.execute("SELECT SUM(four) FROM balls").fetchone() == (1,)                # one was all run
+    ducks = next(s for s in cricket.stories("ipl", db) if ":ducks:" in s.id)
+    assert len(ducks.ranking) == 5 and all(v == 1 for _, v, _ in ducks.ranking)
 
 
 def test_renamed_clubs_keep_one_total():
