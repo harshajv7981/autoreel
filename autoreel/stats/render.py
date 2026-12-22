@@ -131,13 +131,13 @@ def bar_race_frames(story: StatStory, hook: dict, seed: int, accent: str):
     ticks = []
     frames = int(total * FPS)
 
-    def ranks(i):
-        order = np.argsort(-vals[:, i], kind="stable")
+    def ranks(v):
+        order = np.argsort(-v, kind="stable")
         r = np.empty(len(names))
         r[order] = np.arange(len(names))
         return r
 
-    rank_cache = [ranks(i) for i in range(n)]
+    r = ranks(vals[:, 0])
     for k in range(frames):
         t = k / FPS
         p = min(t / per, n - 1)
@@ -147,7 +147,7 @@ def bar_race_frames(story: StatStory, hook: dict, seed: int, accent: str):
         if k and int((k - 1) / FPS / per) != int(t / per) and t / per < n - 1:
             ticks.append(t)
         v = vals[:, i] + (vals[:, j] - vals[:, i]) * fr
-        r = rank_cache[i] + (rank_cache[j] - rank_cache[i]) * fr
+        r += (ranks(v) - r) * 0.3                # swap places quickly, only when one bar passes another
         vmax = max(1.0, float(v.max()))
         img, d = cv.frame()
         header(d, hook, story, accent, t)
@@ -155,7 +155,7 @@ def bar_race_frames(story: StatStory, hook: dict, seed: int, accent: str):
         fl = font(150)
         d.text((x1 - text_w(d, label, fl), y1 - 150), label, font=fl, fill="#2A3350")
         for e in np.argsort(r):
-            if r[e] > rows - 0.2:
+            if r[e] > rows - 0.2 or v[e] <= 0:
                 continue
             y = y0 + r[e] * (bar_h + gap)
             length = max(6, (x1 - x0 - 220) * v[e] / vmax)

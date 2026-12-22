@@ -89,3 +89,13 @@ def test_a_malformed_reply_is_retried_not_dropped():
     item = SimpleNamespace(title="Most sixes", year=None, text="1243 matches", source="stats")
     copy = copywriter.write(SimpleNamespace(text=lambda *a, **k: next(replies)), item, {}, "plain", seed=1)
     assert copy["source"].startswith("llm (attempt 2")
+
+
+def test_lead_size_claims_rejected():
+    facts = "CH Gayle 357 sixes; RG Sharma 323 sixes."
+    base = {"hook_line1": "357 sixes", "hook_line2": "and still number one", "keyword": "sixes",
+            "beats": ["RG Sharma has 323 sixes", "CH Gayle has 357 sixes"],
+            "description": "CH Gayle has 357 sixes and RG Sharma has 323 of them."}
+    assert copywriter.lint({**base, "title": "CH Gayle leads RG Sharma, 357 to 323"}, facts) == []
+    for title in ("CH Gayle hit 357 sixes, and nobody is close", "357 sixes for CH Gayle. Not even close"):
+        assert any("lead" in p for p in copywriter.lint({**base, "title": title}, facts)), title
