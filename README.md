@@ -1,8 +1,40 @@
 # AutoReel
 
-An agent that turns **public-domain footage** into YouTube Shorts and posts them on a schedule.
-It follows what people are reading about today, finds real archival footage that belongs to that story,
-tells it with on-screen text (no voice-over), and every week stitches the best moments into a long video.
+An agent that turns **public-domain footage** and **sports data** into YouTube Shorts, and uploads the
+ones you approve on a schedule. It follows what people are reading about today, finds real archival
+footage that belongs to that story, tells it with on-screen text (no voice-over), and every week
+stitches the best moments into a long video.
+
+## What's in this repo
+
+| Folder | What it is | Where it stands |
+|---|---|---|
+| [`autoreel/`](autoreel) | The Shorts agent. Everything below is about it. | Usable; you approve each video |
+| [`livecart/`](livecart/README.md) | Spots products and goals in live video, to link them to affiliate pages | Test bench built, detection in progress; not a live service |
+| [`affiliate_engine/`](affiliate_engine/PROJECT_STATUS.md) | Affiliate email campaigns with consent and compliance checks (FastAPI, Postgres, Next.js) | Works in simulation; real email goes only to test inboxes you list |
+
+The three run separately, each with its own requirements.
+
+## Quick start
+
+Needs Python 3.10+ and an `ffmpeg` built with libass (see [Setup](#setup-one-time-30-minutes)).
+No YouTube account is needed to try it.
+
+```bash
+git clone https://github.com/harshajv7981/autoreel.git
+cd autoreel
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+export ANTHROPIC_API_KEY="sk-ant-..."   # optional, see below
+python run.py run --dry-run             # makes Shorts, uploads nothing
+python run.py review                    # lists them and writes data/review/index.html
+```
+
+The first run makes four Shorts for each of three channels. In a test it took about 20 minutes and
+1.2 GB of disk, mostly film downloads and renders. Without a Claude key (or Ollama) the captions are
+generic ("A moment from ..."), which is fine for a trial but not for publishing.
+
+## How it works
 
 ```
  Trend radar: Wikipedia most-read + On this day   (keyless)
@@ -30,6 +62,19 @@ tells it with on-screen text (no voice-over), and every week stitches the best m
 
 Footage and editing use free, open-source tools with no accounts. The AI steps use the Claude API
 (or a free local model via Ollama), and the final upload uses your YouTube account.
+
+## Channels
+
+Set up in `config.yaml`. The first three are on by default.
+
+| Channel | What it posts | Default |
+|---|---|---|
+| `archive-trends` | Archival footage behind today's most-read stories | on |
+| `sports-action-history` | Sport and stunts from old newsreels and films | on |
+| `cricket-football-stats` | Animated charts from match data, no footage | on |
+| `classic-comedy` | Silent-film comedy | off |
+| `space-moments` | NASA launches and spacewalks | off |
+| `wild-animals` | Wildlife clips you download yourself | off |
 
 ## What the channel audit changed (v3)
 
@@ -151,6 +196,9 @@ that's expected and harmless. Every description ends with one line saying which 
 ## Setup (one time, ~30 minutes)
 
 1. **Install tools**: Python 3.10+, `ffmpeg`, then `pip install -r requirements.txt`.
+   Captions need an `ffmpeg` with libass: `ffmpeg -filters | grep subtitles` should print a line.
+   On a Mac, Homebrew's plain `ffmpeg` lacks it, so run `brew install ffmpeg-full`, then
+   `export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"`.
 2. **Claude API (default)**: create a key at console.anthropic.com, then set it as an environment variable
    (never put it in config.yaml or commit it):
    * macOS/Linux: `export ANTHROPIC_API_KEY="sk-ant-..."` (add to `~/.bashrc` or the systemd unit)
@@ -166,13 +214,13 @@ that's expected and harmless. Every description ends with one line saying which 
       warning once when you sign in - click Advanced → continue.
    3. Credentials → Create OAuth client ID → **Desktop app** → download JSON →
       save as `secrets/client_secret.json`.
-   4. `python run.py auth classic-comedy` and sign in with the channel's Google account.
-      Repeat per channel. On a server use `--headless` and SSH-forward port 8765.
+   4. `python run.py auth archive-trends` and sign in with the channel's Google account.
+      Repeat for each channel that is on. On a server use `--headless` and SSH-forward port 8765.
 4. **Audio**: the default is each clip's own sound (`compose.audio: original`). Films made before 1928
    are silent, so any soundtrack on them was added later and may be copyrighted: those are muted.
    Prefer music? Set `compose.audio: music` and put tracks in `music/`.
-5. **Animal channel (optional)**: download public-domain b-roll from NPS / USGS / USFWS pages into
-   `inbox/animals/` with a `licence.json`:
+5. **Animal channel (optional)**: set `enabled: true` on `wild-animals`, then download public-domain
+   b-roll from NPS / USGS / USFWS pages into `inbox/animals/` with a `licence.json`:
    ```json
    {"licence": "Public domain (National Park Service)", "credit": "Courtesy of the National Park Service",
     "url": "https://www.nps.gov/grca/learn/photosmultimedia/b-roll_hd20.htm", "title": "Grand Canyon wildlife"}
@@ -186,6 +234,7 @@ that's expected and harmless. Every description ends with one line saying which 
 python run.py run --dry-run      # first try: makes Shorts, schedules nothing
 python run.py review             # list + data/review/index.html
 python run.py approve 3 4 7      # or reply in Telegram
+python run.py reject 5
 python run.py run                # make, apply approvals, upload into the next slots
 python run.py trends             # what's trending today and which archive searches it maps to
 python run.py longform           # build this week's compilation now (otherwise automatic, weekly)
@@ -220,8 +269,9 @@ python run.py status
   (Prelinger). Uploader-declared licences alone are not trusted.
 * **NASA**: only NASA's own footage; items credited to third parties (e.g. a private launch company) are skipped.
 * **Local**: no `licence.json`, no clip.
-* Original audio is always replaced with your music (old prints often carry later, copyrighted scores).
-* Every description carries the source, licence, link and music credit, which you'll need
+* **Audio**: films from before 1928 are muted, because any soundtrack was added later and may be
+  copyrighted. Later clips keep their own sound unless you change `compose.audio`.
+* Every description carries the source, licence and link, which you'll need
   if Content ID makes a false claim on public-domain material (it happens; dispute with that link).
 
 ## Things to know
@@ -256,8 +306,17 @@ autoreel/variety.py        anti-template checks (titles, layouts)
 autoreel/review.py         review page + Telegram approvals
 autoreel/publisher.py      scheduling + YouTube upload
 templates/hyperframes/     HTML overlay template (+ vendored GSAP)
-tests/                     59 tests, including full agent cycles and long-form builds
-docs/                      design notes (live-stream commerce agent blueprint)
-affiliate_engine/          separate project: affiliate marketing engine (FastAPI + Postgres + Next.js),
-                           merged in from autonomous-affiliate-engine with its history; see its README
+tests/                     tests for the Shorts agent, including full cycles and long-form builds
+docs/                      livecart design: architecture blueprint and P1 plan
+livecart/                  separate project: live video to products and goal moments
+affiliate_engine/          separate project: affiliate marketing engine
 ```
+
+## Tests
+
+```bash
+python -m pytest tests -q
+```
+
+No keys or YouTube account needed. CI covers `livecart/` and `affiliate_engine/`, not the Shorts
+agent, so run these before you push a change to it.
