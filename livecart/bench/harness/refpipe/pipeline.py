@@ -20,6 +20,8 @@ Outputs (in out_dir):
   mismatch shows whether decoding and sampling or the logic diverged. With the dedup
   hold on (dedup_hold_ms >= 0), open candidates decide which duplicate frames are kept,
   so a logic change can show here too; run with -1 to separate the two
+- detections.jsonl: one line per detected box on each kept frame (canonical JSON, not
+  hashed: a model's scores can differ between machines)
 - summary.json: counts per stream (segments, frames, cuts, events by final state, chat
   messages and surges; with the IoU tracker, tracks made and how they compare with the
   labels; with the pixel qualification gates, crops rejected per gate and, per class,
@@ -98,6 +100,7 @@ class StreamResult:
     transitions: list[dict]
     frames: list[dict]
     summary: dict
+    detections: list[dict] = field(default_factory=list)  # detections.jsonl lines
     score_changes: list[dict] = field(default_factory=list)  # scorebug.jsonl lines (reader only)
     surges: list[dict] = field(default_factory=list)  # surges.jsonl lines (chat surge on)
     audio_surges: list[dict] = field(default_factory=list)  # audio_surges.jsonl lines (audio energy on)
@@ -199,6 +202,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     min_side = cfg["min_box_short_side_px"]
     epoch = 0
     frames: list[dict] = []
+    detections: list[dict] = []
     counts: Counter = Counter()
 
     def fire_goal(t: GoalTrigger, at_ms: int) -> None:
@@ -259,6 +263,10 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             counts["detections"] += 1
             x, y, w, h = det.box
             t = det.truth
+            detections.append({"stream": stream, "frame_ms": s.media_ms, "class": det.cls,
+                               "box": {"x": x, "y": y, "w": w, "h": h}, "score": det.confidence_milli * 1000,
+                               "sku_id": det.sku_id, "detector": detector.name,
+                               "label_id": t.label_id if t is not None else None})
             if t is not None:
                 clean = not (t.truncated or t.occluded or t.blurred) and min(w, h) >= min_side
             else:  # no labels: geometry is all there is
@@ -401,7 +409,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
     final = Counter(store.state(e) for e in {t["event_id"] for t in store.log})
     summary = {**dict(sorted(counts.items())), "epochs": epoch + 1,
                "events_by_state": dict(sorted(final.items())), "transitions": len(store.log)}
-    return StreamResult(stream, store.log, frames, summary, score_changes, surges, audio_surges, client, depth[0])
+    return StreamResult(stream, store.log, frames, summary, detections, score_changes, surges, audio_surges, client,
+                        depth[0])
 
 
 def code_version(root: Path = REPO_ROOT) -> str:
@@ -484,6 +493,10 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
         transitions = [{**t, "debug_wall_ns": time.time_ns()} for t in transitions]
     canonical.write_jsonl(out_dir / "events.jsonl", [head, *transitions])
     canonical.write_jsonl(out_dir / "frames.jsonl", frames)
+    detections = sorted((d for r in results for d in r.detections), key=lambda d: (d["frame_ms"], d["stream"]))
+    for i, d in enumerate(detections[:1] + detections[-1:]):
+        schemas.validate("detection", d, where=f"detection {i}")
+    canonical.write_jsonl(out_dir / "detections.jsonl", detections)
     summary = {r.stream: r.summary for r in sorted(results, key=lambda r: r.stream)}
     canonical.write_json(out_dir / "summary.json", summary)
     changes = sorted((c for r in results for c in r.score_changes), key=lambda c: (c["media_ms"], c["stream"]))

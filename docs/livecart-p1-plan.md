@@ -27,7 +27,7 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 5 | **Qualification gates** (3.4) | Done (PR 17): size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
 | 6 | **Chat surge** (3.3) | Done (PR 16): Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | Done in this PR: a loudness z-score from each segment's audio, with crowd noise in the synthetic stream instead of a steady tone; hears 15 of 18 goals, 1.3 s after the ball crosses the line, with no false alarms | nothing | PANNs or BEATs on real audio |
-| 8 | **Detector interface** (3.4) | Done (PR 19): one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
+| 8 | **Detector interface** (3.4) | Done (PR 19): one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels. YOLOE-26 large now runs behind it on CPU, untested on real footage | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
@@ -395,6 +395,13 @@ The pixel-only detector qualifies more crops (with no labels it judges the frame
 from its own box alone) and, on the textured streams, makes 10 more tracks. Neither
 changes what resolves; the differences aren't traced further, because this detector is
 a fixture that YOLOE will replace.
+
+**YOLOE** (`detector.kind: "yoloe"`, `refpipe/yoloe.py`) is in, on CPU. It finds the
+category's classes from the blueprint's prompts and names no SKU, so it is scored on
+`detections.jsonl`, not on events. So far it has only seen a drawn keyboard and a desk
+composed from product pictures: there it found the keyboard, mouse and headset, missed the
+monitor and called a game controller a mouse. That says it is wired up right, not how
+well it finds real gear; recall per class needs a real, labelled desk recording.
 
 ## Piece 7: the audio energy signal
 

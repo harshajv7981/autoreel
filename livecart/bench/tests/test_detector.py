@@ -69,7 +69,7 @@ def test_colour_detector_needs_the_iou_tracker():
     with pytest.raises(ValueError, match="iou"):
         make_config({"detector": {"kind": "synth_colour"}})
     with pytest.raises(ValueError, match="detector.kind"):
-        make_config({"detector": {"kind": "yoloe"}})
+        make_config({"detector": {"kind": "nope"}})
 
 
 def test_pipeline_on_the_colour_detector(sports_recording, tmp_path):

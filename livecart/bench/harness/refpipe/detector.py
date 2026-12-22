@@ -15,7 +15,7 @@ scoring of the pixel gates. A detector without truth needs the IoU tracker, and 
 crops qualify by the pixel gates or, with qualify.source "labels", by geometry alone
 (box size and the frame edge).
 
-Two detectors are behind it:
+Three detectors are behind it:
 - "oracle" (default, P0): the labelled boxes, with its noise knobs (oracle.py). The
   pipeline's log is byte for byte what it was before the interface.
 - "synth_colour" (P1): finds the synthetic recordings' products from the pixels alone,
@@ -23,6 +23,7 @@ Two detectors are behind it:
   the colour. It knows nothing of the labels, so it shows the rest of the pipeline
   working on a detector's output, mistakes included. It only understands the
   synthetic stream's colours.
+- "yoloe" (P1): the real one, for real footage (yoloe.py). It names no SKU.
 """
 from __future__ import annotations
 
@@ -182,4 +183,9 @@ DETECTORS = {"oracle": OracleDetector, "synth_colour": SynthColourDetector}
 
 
 def make_detector(cfg: dict, ctx: Context) -> Detector:
-    return DETECTORS[cfg["detector"]["kind"]](cfg, ctx)
+    kind = cfg["detector"]["kind"]
+    if kind == "yoloe":
+        from .yoloe import YoloeDetector  # imports this module, and torch only when asked for
+
+        return YoloeDetector(cfg, ctx)
+    return DETECTORS[kind](cfg, ctx)

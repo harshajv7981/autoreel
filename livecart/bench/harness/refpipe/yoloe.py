@@ -1,0 +1,93 @@
+"""YOLOE, the real stage-1 detector (blueprint 3.4, P1), behind the detector interface.
+
+It finds the category's product classes in each kept frame. It names no SKU (that is
+the stage-2 resolver's job, P2), so its crops can't vote yet and no product event comes
+out: read detections.jsonl for what it found.
+
+The prompts are the class names with spaces ("mechanical keyboard"), as in the
+blueprint. Their text embeddings are in yoloe_prompts.npz, so a run needs neither the
+250 MB text encoder nor the CLIP package. To rebuild that file after changing the
+classes, in a folder the encoder may be downloaded to:
+
+    pip install git+https://github.com/ultralytics/CLIP.git
+    python -m livecart.bench.harness.refpipe.yoloe
+
+Needs livecart/requirements-yoloe.txt. Ultralytics and its weights are AGPL-3.0.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from ...common import canonical
+from .detector import Context, Detection, Frame
+
+# YOLOE-26 large, about 80 MB, downloaded on first use from ultralytics' GitHub releases.
+# A .pt file runs code when it loads, so only this exact file is accepted.
+WEIGHTS = Path(__file__).resolve().parents[3] / "models" / "yoloe-26l-seg.pt"
+WEIGHTS_SHA256 = "a612d2d505f24e14d87ec82d688b823b6cb600646664f16125ce6c84ce360da9"
+PROMPTS = Path(__file__).with_name("yoloe_prompts.npz")
+CLASSES = {
+    "gear": ["mechanical_keyboard", "gaming_mouse", "headset", "microphone", "gaming_chair", "monitor",
+             "controller", "webcam"],
+    "sports": ["football_boot", "jersey", "goalkeeper_glove", "ball"],
+}
+
+
+def load_weights():
+    try:
+        from ultralytics import YOLOE
+        from ultralytics.utils.downloads import attempt_download_asset
+        from ultralytics.utils.events import events
+    except ImportError as exc:
+        raise RuntimeError("the yoloe detector needs: pip install -r livecart/requirements-yoloe.txt") from exc
+    events.enabled = False  # ultralytics sends usage events by default
+    WEIGHTS.parent.mkdir(exist_ok=True)
+    path = attempt_download_asset(WEIGHTS)
+    if canonical.sha256_file(Path(path)) != WEIGHTS_SHA256:
+        raise RuntimeError(f"{path} is not the expected YOLOE weights file; delete it to download it again")
+    return YOLOE(path)
+
+
+class YoloeDetector:
+    name = "yoloe"
+    has_truth = False
+    # shortcut: the half-resolution frame feeds the 640 px model, so recordings under
+    # 1280 px wide lose detail; decode full RGB if the corpus has any
+    needs_half_rgb = True
+    gate_reason = "yoloe_gate"
+
+    def __init__(self, cfg: dict, ctx: Context):
+        import torch
+
+        classes = CLASSES[ctx.category]
+        with np.load(PROMPTS, allow_pickle=False) as f:
+            rows = [f["names"].tolist().index(c) for c in classes]
+            pe = f["embeddings"][:, rows]
+        self.model = load_weights()
+        self.model.set_classes(classes, torch.from_numpy(pe))
+        self.conf = cfg["detector"]["min_confidence_milli"] / 1000
+        self.w, self.h = ctx.width, ctx.height
+
+    def detect(self, frame: Frame) -> list[Detection]:
+        bgr = np.ascontiguousarray(frame.half_rgb[..., ::-1])  # ultralytics takes arrays as BGR
+        boxes = self.model.predict(bgr, imgsz=640, conf=self.conf, verbose=False)[0].boxes
+        out = []
+        for (x0, y0, x1, y1), conf, cls in zip(boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.tolist(),
+                                               strict=True):
+            x, y = max(0, round(2 * x0)), max(0, round(2 * y0))
+            w, h = min(self.w, round(2 * x1)) - x, min(self.h, round(2 * y1)) - y
+            if w > 0 and h > 0:
+                out.append(Detection(self.model.names[int(cls)], (x, y, w, h), round(conf * 1000), None))
+        return sorted(out, key=lambda d: (d.box[1], d.box[0], d.cls))
+
+
+def build_prompts() -> None:
+    names = [c for classes in CLASSES.values() for c in classes]
+    pe = load_weights().get_text_pe([n.replace("_", " ") for n in names])
+    np.savez(PROMPTS, embeddings=pe.cpu().numpy().astype(np.float32), names=np.array(names))
+
+
+if __name__ == "__main__":
+    build_prompts()
