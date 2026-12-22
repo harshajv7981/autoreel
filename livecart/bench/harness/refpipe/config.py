@@ -30,9 +30,9 @@ DEFAULT_CONFIG: dict = {
     # 3.4 qualification gates. source "labels" takes truncated, blurred and occluded
     # from the labels (P0); "pixels" (P1, qualify.py) decides from the frame: the box
     # touching the edge (within edge_margin_px), the detector's confidence, and the
-    # 3x3 Laplacian variance of the full-resolution grey crop. Pixels needs one more
+    # crop's sharpness relative to its contrast, in thousandths. Pixels needs one more
     # full-resolution decode per segment.
-    "qualify": {"source": "labels", "min_laplacian_var": 120, "min_confidence_milli": 350, "edge_margin_px": 0},
+    "qualify": {"source": "labels", "min_sharpness_milli": 115, "min_confidence_milli": 350, "edge_margin_px": 0},
     # 3.4 tracker. kind "labels" tracks by the oracle's label IDs (P0); "iou" gives
     # each detection a track of its own making from the boxes (P1, tracker.py): same
     # class, predicted IoU at least iou_min_ppm, else a similar-sized box within reach
@@ -158,7 +158,7 @@ def make_config(override: dict | None = None) -> dict:
     q = cfg["qualify"]
     if q["source"] not in ("labels", "pixels"):
         raise ValueError('qualify.source must be "labels" or "pixels"')
-    for key in ("min_laplacian_var", "min_confidence_milli", "edge_margin_px"):
+    for key in ("min_sharpness_milli", "min_confidence_milli", "edge_margin_px"):
         if q[key] < 0:
             raise ValueError(f"qualify.{key} must be 0 or more")
     if not 0 <= cfg["oracle"]["low_conf_ppm"] <= 1_000_000:

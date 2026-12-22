@@ -1,4 +1,4 @@
-"""The qualification gates (P1): the Laplacian sharpness test, the gate order, the
+"""The qualification gates (P1): the sharpness test, the gate order, the
 oracle's confidence knob, the textured synthetic style and the pixel gates in the
 pipeline scored against the labels."""
 import json
@@ -10,7 +10,7 @@ from livecart.bench.harness import sweep
 from livecart.bench.harness.refpipe import pipeline as P
 from livecart.bench.harness.refpipe.config import make_config
 from livecart.bench.harness.refpipe.oracle import LOW_CONFIDENCE, Oracle
-from livecart.bench.harness.refpipe.qualify import judge, laplacian_var_at_least
+from livecart.bench.harness.refpipe.qualify import judge, sharp_enough
 from livecart.bench.replay.synth.generate import (
     _box_blur,
     _synth_timeline,
@@ -28,17 +28,20 @@ def checker(cell=4, lo=60, hi=120, size=40):
     return np.where(((yy // cell) + (xx // cell)) % 2 == 0, hi, lo).astype(np.uint8)
 
 
-def test_laplacian_variance_matches_numpy_and_compares_exactly():
-    img = checker()
-    c = img.astype(np.int64)
+def test_sharpness_matches_numpy_and_ignores_brightness_and_size():
+    img = checker(cell=8, size=200)  # averaged down 3 to 1
+    ok, got = sharp_enough(img, 115)
+    c = img[:198, :198].astype(float).reshape(66, 3, 66, 3).mean(axis=(1, 3))
     lap = c[1:-1, :-2] + c[1:-1, 2:] + c[:-2, 1:-1] + c[2:, 1:-1] - 4 * c[1:-1, 1:-1]
-    ok, var = laplacian_var_at_least(img, 120)
-    assert ok and var == int(lap.var())
-    assert laplacian_var_at_least(img, var)[0] and not laplacian_var_at_least(img, var + 1)[0]
-    assert laplacian_var_at_least(np.full((40, 40), 90, np.uint8), 1) == (False, 0)
-    assert laplacian_var_at_least(np.zeros((2, 40), np.uint8), 0) == (False, 0)  # too small to measure
-    blurred = _box_blur(np.repeat(img[..., None], 3, axis=2), 2)[..., 0]
-    assert laplacian_var_at_least(img, 120)[1] > 10 * laplacian_var_at_least(blurred, 120)[1]
+    assert ok and abs(got - 1000 * lap.var() / (c.var() + 100)) <= 1
+    assert sharp_enough(img, got)[0] and not sharp_enough(img, got + 1)[0]
+    assert sharp_enough(img // 3, 115)[0]  # a dark product in focus is still sharp
+    noise = np.random.default_rng(0).normal(0, 1.5, (200, 200))
+    assert not sharp_enough((30 + noise).round().astype(np.uint8), 115)[0]  # noise on a flat crop isn't detail
+    blurred = _box_blur(np.repeat(img[..., None], 3, axis=2), 6)[..., 0]
+    assert not sharp_enough(blurred, 115)[0]
+    assert sharp_enough(np.full((40, 40), 90, np.uint8), 1) == (False, 0)
+    assert sharp_enough(np.zeros((2, 40), np.uint8), 0) == (False, 0)  # too small to measure
 
 
 def test_gates_in_order():
@@ -86,8 +89,8 @@ def test_textured_style_keeps_the_timeline_and_labels_its_blur():
         assert kfs[a.blur[0]] and kfs[a.blur[1]]
         assert kfs.get(a.blur[0] - 1, False) is False and kfs.get(a.blur[1] + 1, False) is False
     a = blurred[0]
-    sharp = laplacian_var_at_least(product_patch(a, False)[..., 1], 0)[1]
-    soft = laplacian_var_at_least(product_patch(a, True)[..., 1], 0)[1]
+    sharp = sharp_enough(product_patch(a, False)[..., 1], 0)[1]
+    soft = sharp_enough(product_patch(a, True)[..., 1], 0)[1]
     assert soft < sharp
     manifest = {"recording_id": "synth_gear_t3", "category": "gear", "source": {"kind": "synthetic"},
                 "duration_ms": 120_000}
@@ -112,15 +115,15 @@ def test_pixel_gates_against_the_labels(textured, tmp_path):
     px = P.run(inputs, tmp_path / "px", make_config({**base, "qualify": {"source": "pixels"}}), "0" * 40)
     lab = P.run(inputs, tmp_path / "lab", make_config(base), "0" * 40)
     scores = sweep.gate_scores(px["summary"])
-    # near-plain products fail the blur gate though sharp, and lightly blurred ones pass
-    assert 0.6 <= scores["gate_recall"] < 1 and scores["gate_precision"] >= 0.8
+    # near-plain products in focus pass; so do lightly blurred ones, which costs precision
+    assert scores["gate_recall"] >= 0.95 and 0.8 <= scores["gate_precision"] < 1
     for rid, s in px["summary"].items():
         gates = sum(v for k, v in s.items() if k.startswith("gate_"))
         assert gates == s["detections"], rid
         assert s.get("rejected_edge", 0) > 0
     assert sweep.gate_scores(lab["summary"])["gate_recall"] is None
     # without the blur gate the pixel gates qualify every crop the labels call clean
-    no_blur = make_config({**base, "qualify": {"source": "pixels", "min_laplacian_var": 0}})
+    no_blur = make_config({**base, "qualify": {"source": "pixels", "min_sharpness_milli": 0}})
     nob = P.run(inputs, tmp_path / "nob", no_blur, "0" * 40)
     assert sweep.gate_scores(nob["summary"])["gate_recall"] == 1.0
     assert sum(s.get("rejected_blur", 0) for s in nob["summary"].values()) == 0
@@ -131,7 +134,7 @@ def test_pixel_gates_against_the_labels(textured, tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    {"qualify": {"source": "ocr"}}, {"qualify": {"min_laplacian_var": -1}}, {"oracle": {"low_conf_ppm": 2_000_000}},
+    {"qualify": {"source": "ocr"}}, {"qualify": {"min_sharpness_milli": -1}}, {"oracle": {"low_conf_ppm": 2_000_000}},
 ])
 def test_config_validation(bad):
     with pytest.raises(ValueError):

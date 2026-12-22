@@ -88,7 +88,7 @@ def test_a_class_can_have_its_own_confidence_cutoff(gear_recording, tmp_path, mo
                            class_min_confidence={"monitor": 100},
                            detect=lambda f: found)
     monkeypatch.setattr(P, "make_detector", lambda cfg, ctx: fake)
-    cfg = make_config({**CFG, "qualify": {"source": "pixels", "min_laplacian_var": 0}})
+    cfg = make_config({**CFG, "qualify": {"source": "pixels", "min_sharpness_milli": 0}})
     result = P.run([P.StreamInput(gear_recording, labels_of(gear_recording))], tmp_path, cfg, "0" * 40)
     s = next(iter(result["summary"].values()))
     assert s["detections"] > 0 and s["rejected_confidence"] * 2 == s["detections"]  # the 99 and the 349

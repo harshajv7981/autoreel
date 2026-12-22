@@ -528,8 +528,9 @@ With `"qualify": {"source": "pixels"}` (`refpipe/qualify.py`) a crop qualifies w
 box's short side is at least `min_box_short_side_px` (blueprint 96), the box doesn't
 touch the frame edge (`edge_margin_px`, default 0), the detector's confidence is at
 least `min_confidence_milli` (350; YOLOE replaces it for some classes, see
-`class_min_confidence` in `refpipe/yoloe.py`), and the 3x3 Laplacian of the full-resolution grey
-crop has a variance of at least `min_laplacian_var` (120). The first gate that fails is
+`class_min_confidence` in `refpipe/yoloe.py`), and the crop is sharp: averaged down to
+about 64 px on its short side, the variance of its 3x3 Laplacian is at least
+`min_sharpness_milli` (115) thousandths of its grey variance plus 100. The first gate that fails is
 counted in `summary.json` (`rejected_small`, `_edge`, `_confidence`, `_blur`). The
 full-resolution frames come from a second decode per segment, which only runs with this
 on. The oracle reports confidence 1000, or 200 for occluded labels and for the share of
