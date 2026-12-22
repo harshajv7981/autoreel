@@ -25,12 +25,12 @@ git clone https://github.com/harshajv7981/autoreel.git
 cd autoreel
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-export ANTHROPIC_API_KEY="sk-ant-..."   # optional, see below
+claude auth login                       # optional, see below; skip it if Claude Code is signed in
 python run.py run --dry-run             # makes Shorts, uploads nothing
 python run.py review                    # lists them and writes data/review/index.html
 ```
 
-The first run makes four cricket and football stat Shorts, in about two minutes. Without a Claude key
+The first run makes four cricket and football stat Shorts, in about two minutes. Without Claude
 (or Ollama) the hook is just the chart's title, which is fine for a trial but dull to publish. The
 archive channels are slower: two of them took about 20 minutes and 1 GB, mostly film downloads.
 
@@ -60,8 +60,8 @@ archive channels are slower: two of them took about 20 minutes and 1 GB, mostly 
  Weekly long-form  ── best Shorts re-cut from the originals with context, 16:9, chapters, sources
 ```
 
-Footage and editing use free, open-source tools with no accounts. The AI steps use the Claude API
-(or a free local model via Ollama), and the final upload uses your YouTube account.
+Footage and editing use free, open-source tools with no accounts. The AI steps use Claude, through your
+own Claude login or an API key (or a free local model via Ollama), and the final upload uses your YouTube account.
 
 ## Channels
 
@@ -205,8 +205,16 @@ that's expected and harmless. Every description ends with one line saying which 
    Captions need an `ffmpeg` with libass: `ffmpeg -filters | grep subtitles` should print a line.
    On a Mac, Homebrew's plain `ffmpeg` lacks it, so run `brew install ffmpeg-full`, then
    `export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"`.
-2. **Claude API (default)**: create a key at console.anthropic.com, then set it as an environment variable
-   (never put it in config.yaml or commit it):
+2. **Claude**: pick one in `config.yaml` under `llm.provider`.
+
+   `claude_code` (default) uses the Claude plan you already pay for. Install
+   [Claude Code](https://code.claude.com/docs/en/setup) and sign in with `claude auth login`. It counts towards your
+   plan's usage limits; when they run out, captions fall back to plain templates. It's for running your own
+   channels only: Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) serving other
+   people from a personal plan.
+
+   `anthropic` uses an API key, billed per use: the better fit for a server or a business. Create a key at
+   console.anthropic.com, then set it as an environment variable (never put it in config.yaml or commit it):
    * macOS/Linux: `export ANTHROPIC_API_KEY="sk-ant-..."` (add to `~/.bashrc` or the systemd unit)
    * Windows PowerShell: `setx ANTHROPIC_API_KEY "sk-ant-..."` then open a new terminal
    Models: `claude-sonnet-5-5` writes captions and plans trends; `claude-haiku-5-5` rates frames

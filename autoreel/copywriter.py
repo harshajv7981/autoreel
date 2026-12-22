@@ -82,9 +82,9 @@ def lint(copy: dict, facts: str) -> list[str]:
             problems.append(f"remove the phrase {b!r}")
 
     # Honesty: every number and year must come from the facts.
-    known_numbers = set(re.findall(r"\d[\d,.]*", facts))
+    known_numbers = {k.rstrip(".,").replace(",", "") for k in re.findall(r"\d[\d,.]*", facts)}
     for n in set(re.findall(r"\d[\d,.]*", everything)):
-        if n.rstrip(".,") not in {k.rstrip(".,") for k in known_numbers}:
+        if n.rstrip(".,").replace(",", "") not in known_numbers:
             problems.append(f"the number {n.rstrip('.,')!r} is not in the facts - don't invent numbers")
 
     # Honesty: proper names must come from the source facts, never invented.
@@ -119,6 +119,8 @@ Return JSON with:
 "beats": 2-3 on-screen captions shown one after another (each 4-12 words): context first, then the
          surprising detail. Put any real number or year from the facts in them.
 
+Copy names exactly as the facts write them ("V Kohli", not the full first name) and use only numbers
+that appear in the facts: no sums, differences or rounding of your own.
 Style rules: sound like a person, not an ad. Plain words. No hype words (epic, insane, ultimate,
 legendary, iconic, jaw-dropping), no "you won't believe", no em dashes, no hashtags, at most one
 emoji in total, at most one exclamation mark. Don't mention AI. Never claim something the facts don't say.
@@ -192,9 +194,13 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
                                      notes=item.text[:600] or "none",
                                      what=judged.get("what_happens") or "not available",
                                      topic=topic_block(topic), feedback=feedback), as_json=True)
+        if raw is None:                  # no model, or the call failed
+            break
         data = parse_json(raw)
         if not data:
-            break
+            log.info("copy draft %d was not valid JSON", i + 1)
+            feedback = "Your last reply was not valid JSON. Return one JSON object only."
+            continue
         shared = {"description": data.get("description", ""), "beats": data.get("beats") or []}
         options = data.get("options") or [{k: data.get(k, "") for k in ("hook_line1", "hook_line2", "keyword", "title")}]
         passing, problems_all = [], []

@@ -133,6 +133,32 @@ def test_claude_provider_split_models_and_json(monkeypatch, tmp_path):
     assert llm.usage == {"calls": 2, "input_tokens": 200, "output_tokens": 40}
 
 
+def test_claude_code_uses_the_login_not_a_key(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from autoreel import llm as L
+    runs, reply = [], {"type": "result", "is_error": False, "result": '{"ok": true}',
+                       "usage": {"input_tokens": 2, "cache_creation_input_tokens": 98, "output_tokens": 20}}
+
+    def fake_run(cmd, **kw):
+        runs.append((cmd, kw))
+        return SimpleNamespace(stdout='{"type": "system"}\n' + json.dumps(reply) + "\n")
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(L.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.setattr(L.subprocess, "run", fake_run)
+    llm = L.make_llm(Cfg({"provider": "claude_code", "anthropic_text_model": "text-m", "anthropic_vision_model": "vision-m"}))
+    img = tmp_path / "f.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    assert llm.text("hi", as_json=True) == llm.vision("rate", [img], as_json=True) == '{"ok": true}'
+    assert [c[c.index("--model") + 1] for c, _ in runs] == ["text-m", "vision-m"]
+    assert all("ANTHROPIC_API_KEY" not in kw["env"] and c[c.index("--tools") + 1] == "" for c, kw in runs)
+    assert json.loads(runs[1][1]["input"])["message"]["content"][0]["type"] == "image"
+    assert llm.usage == {"calls": 2, "input_tokens": 200, "output_tokens": 40}
+    reply.update(is_error=True, result="Usage limit reached")
+    assert llm.text("hi") is None                                 # caller falls back to templates
+
+
 def test_claude_without_key_falls_back(monkeypatch):
     from autoreel.llm import make_llm
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
