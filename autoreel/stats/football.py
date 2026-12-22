@@ -16,10 +16,22 @@ SOURCE = ("openfootball", "https://github.com/openfootball/football.json",
           "Public domain (openfootball football.json)")
 
 
+# openfootball renames clubs between seasons; without these a club's total splits in two
+ALIASES = {"Club Atlético de Madrid": "Atlético Madrid", "Real Betis Balompié": "Real Betis",
+           "Celta de Vigo": "Celta", "CD Alavés": "Alavés", "Deportivo Alavés": "Alavés",
+           "Espanyol Barcelona": "Espanyol", "Espanyol de Barcelona": "Espanyol",
+           "Rayo Vallecano de Madrid": "Rayo Vallecano", "Real Sociedad de Fútbol": "Real Sociedad",
+           "Bayer 04 Leverkusen": "Bayer Leverkusen", "Bor. Mönchengladbach": "Borussia Mönchengladbach",
+           "SpVgg Greuther Fürth 1903": "SpVgg Greuther Fürth", "St. Pauli 1910": "St. Pauli",
+           "Internazionale Milano": "Inter", "SS Lazio": "Lazio", "Lazio Roma": "Lazio",
+           "Parma Calcio": "Parma", "Bologna FC": "Bologna", "UC Sampdoria": "Sampdoria"}
+
+
 def clean(team: str) -> str:
     t = re.sub(r"^(AFC|FC|SC|CF|SSC|AC|US|AS|SV|VfB|VfL|TSG|RCD|CA|RC|UD|SD)\s+", "", team.strip())
     t = re.sub(r"\s+(FC|AFC|CF|SC|BC|Calcio|1846|1907|1909|1913)$", "", t)
-    return t.replace(" & Hove Albion", "").replace("Wolverhampton Wanderers", "Wolves").strip()
+    t = t.replace(" & Hove Albion", "").replace("Wolverhampton Wanderers", "Wolves").strip()
+    return ALIASES.get(t, t)
 
 
 def season_names(first: int, today: date | None = None) -> list[str]:
@@ -71,19 +83,28 @@ def _points(m):
     return 1, 1
 
 
+MIN_TEAMS = 16
+
+
 def complete(matches: list[dict]) -> bool:
     teams = {m["home"] for m in matches} | {m["away"] for m in matches}
-    return len(teams) >= 16 and len(matches) >= len(teams) * (len(teams) - 1)
+    return len(teams) >= MIN_TEAMS and len(matches) >= len(teams) * (len(teams) - 1)
 
 
 def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]:
     league = LEAGUES.get(code, code)
+    the_league = league if league.startswith(("La ", "Serie ", "Ligue ")) else f"the {league}"
     seasons = {s: load_season(code, s, cache) for s in season_names(first_season)}
     seasons = {s: m for s, m in seasons.items() if m}
     if not seasons:
         return []
-    names = sorted(seasons)
-    done = [s for s in names if complete(seasons[s])]
+    running = season_names(first_season)[-1]
+    done = sorted(s for s in seasons if complete(seasons[s]))
+    gaps = [s for s in season_names(first_season) if min(seasons) <= s < running and s not in done]
+    if gaps or not done:             # a total with games missing would be wrong
+        log.warning("football %s skipped: results missing in %s", code, ", ".join(gaps) or "every season")
+        return []
+    names = done                     # totals use full seasons only; the running one gets its own race
     out: list[StatStory] = []
     base = dict(sport="football", competition=code, source_name=SOURCE[0], source_url=SOURCE[1],
                 licence=SOURCE[2], keywords=[league.lower(), "football", "soccer", code])
@@ -101,19 +122,18 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
             series[t].append(tot[t])
     top = sorted(teams, key=lambda t: tot[t], reverse=True)[:12]
     span = f"{names[0][:4]}-{names[-1][-2:]}"
-    last_date = max(m["date"][:10] for m in seasons[names[-1]])
-    upto = f" (results up to {last_date})" if names[-1] not in done else ""
+    note = "points won in matches, before any deductions"
     final = sorted(((t, tot[t]) for t in top), key=lambda kv: kv[1], reverse=True)
     out.append(StatStory(
         id=f"fb:{code}:alltime_points:{names[-1]}:{len(seasons[names[-1]])}", kind="bar_race",
-        title=f"Most {league} points since {names[0][:4]}", subtitle="Total league points, season by season",
+        title=f"Most {league} points since {names[0][:4]}", subtitle="Points won in matches, season by season",
         unit="points", steps=[s.replace("-", "/") for s in names], series={t: series[t] for t in top},
-        facts=f"{league} total points from {names[0]} to {names[-1]}{upto}: " +
+        facts=f"{league} total points from {names[0]} to {names[-1]} ({note}): " +
               "; ".join(f"{t} {fmt(v)}" for t, v in final[:10]) + f". Seasons: {len(names)}.",
         summary=f"Which club has collected the most {league} points since {names[0][:4]}", **base))
 
     # 2) title race, week by week: the running season once it has enough results, else the last full one
-    cur = names[-1] if len(seasons[names[-1]]) >= 150 or not done else done[-1]
+    cur = running if len(seasons.get(running, [])) >= 150 else done[-1]
     ms = seasons[cur]
     if len(ms) >= 60:
         weeks = sorted({m["date"][:10] for m in ms})
@@ -135,14 +155,14 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
         for m in ms:
             played[m["home"]] += 1
             played[m["away"]] += 1
-        state = "final table" if cur in done else f"table after {max(played.values())} games"
+        state = "full season" if cur in done else f"table after {max(played.values())} games"
         out.append(StatStory(
             id=f"fb:{code}:season_race:{cur}:{len(ms)}", kind="bar_race",
-            title=f"The {league} {cur.replace('-', '/')} title race", subtitle=f"Points as the season unfolded",
+            title=f"The {league} {cur.replace('-', '/')} title race", subtitle="Points won in matches",
             unit="points", steps=[d[5:].replace("-", "/") for d in bins] if len(bins) == len(ser[top[0]])
             else [str(k + 1) for k in range(len(ser[top[0]]))],
             series={t: ser[t] for t in top},
-            facts=f"{league} {cur} {state}: " + "; ".join(f"{t} {fmt(pts[t])} points" for t in top) + ".",
+            facts=f"{league} {cur} {state} ({note}): " + "; ".join(f"{t} {fmt(pts[t])} points" for t in top) + ".",
             summary=f"How the {league} {cur} table developed", **base))
 
     # 3) biggest wins
@@ -151,7 +171,7 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
     rank = [(f"{m['home']} {m['hg']}-{m['ag']} {m['away']}", abs(m["hg"] - m["ag"]), m["date"][:10]) for m in big]
     out.append(StatStory(
         id=f"fb:{code}:biggest_wins:{len(allm)}", kind="ranking",
-        title=f"The biggest wins in the {league} since {names[0][:4]}", subtitle="Ranked by goal margin",
+        title=f"The biggest wins in {the_league} since {names[0][:4]}", subtitle="Ranked by goal margin",
         unit="goal margin", ranking=rank,
         facts=f"Biggest {league} wins since {names[0][:4]}: " + "; ".join(f"{n} on {d}" for n, _, d in rank) + ".",
         summary=f"Ten most lopsided {league} results since {names[0][:4]}", **base))
@@ -179,10 +199,10 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
         a, b = final[0][0], final[1][0]
         out.append(StatStory(
             id=f"fb:{code}:duel:{a}:{b}:{names[-1]}", kind="duel",
-            title=f"{a} vs {b}: {league} points since {names[0][:4]}", subtitle="Total league points",
+            title=f"{a} vs {b}: {league} points since {names[0][:4]}", subtitle="Points won in matches",
             unit="points", steps=[s.replace("-", "/") for s in names], series={a: series[a], b: series[b]},
-            facts=f"{a} {fmt(tot[a])} points and {b} {fmt(tot[b])} points in the {league} from {names[0]} to "
-                  f"{names[-1]}{upto}, a gap of {fmt(abs(tot[a] - tot[b]))}.",
+            facts=f"{a} {fmt(tot[a])} points and {b} {fmt(tot[b])} points in {the_league} from {names[0]} to "
+                  f"{names[-1]} ({note}), a gap of {fmt(abs(tot[a] - tot[b]))}.",
             summary=f"{a} and {b} side by side since {names[0][:4]}", **base))
     log.info("football %s: %d stories from %d seasons (%s)", code, len(out), len(names), span)
     return out

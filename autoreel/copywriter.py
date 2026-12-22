@@ -97,14 +97,16 @@ def lint(copy: dict, facts: str) -> list[str]:
     return sorted(set(problems))
 
 
-PROMPT = """You write the packaging and captions for a YouTube Shorts channel that posts REAL archival
-public-domain footage for viewers in the US and UK. There is no voice-over: on-screen text tells the story.
+FOOTAGE = "REAL archival\npublic-domain footage for viewers in the US and UK"
+CHARTS = "animated\ncharts made from real cricket and football results, with no match footage"
+
+PROMPT = """You write the packaging and captions for a YouTube Shorts channel that posts {posts}. There is no voice-over: on-screen text tells the story.
 Channel voice: {voice}
 
 SOURCE FACTS (the only facts you may use; never invent names, dates, numbers or claims):
-- Footage: {title} ({year})
-- Archive notes: {notes}
-- What happens in this clip (from frame analysis): {what}
+- Subject: {title} ({year})
+- Notes: {notes}
+- What the video shows: {what}
 {topic}
 Packaging that works: a specific subject + a surprising true detail, so the viewer needs to see what happens.
 Pattern examples (style only, not facts): "The nuclear test that accidentally vaporized an island",
@@ -153,6 +155,11 @@ def score(copy: dict, facts: str) -> float:
 
 
 def template_copy(item, rng: random.Random) -> dict:
+    if item.source == "stats":                   # the title already says what the chart shows
+        words = item.title.split()
+        cut = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
+        return {"hook_line1": " ".join(words[:cut]), "hook_line2": " ".join(words[cut:]), "keyword": words[-1],
+                "beats": [], "title": item.title[:70], "description": f"{item.title}, charted from real match data."}
     who = item.title.split("(")[0].strip()[:40]
     pairs = [("Wait for", "the ending"), ("Nobody saw", "this coming"), ("Watch the", "background"),
              ("Timing is", "everything"), ("One wrong", "step later")]
@@ -181,7 +188,7 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
         facts += f" {topic.title} {topic.why} {topic.facts}"
     feedback = ""
     for i in range(attempts):
-        raw = llm.text(PROMPT.format(voice=voice, title=item.title, year=item.year or "unknown",
+        raw = llm.text(PROMPT.format(posts=CHARTS if item.source == "stats" else FOOTAGE, voice=voice, title=item.title, year=item.year or "unknown",
                                      notes=item.text[:600] or "none",
                                      what=judged.get("what_happens") or "not available",
                                      topic=topic_block(topic), feedback=feedback), as_json=True)

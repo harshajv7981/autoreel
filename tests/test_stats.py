@@ -1,14 +1,18 @@
 """Stat Shorts: football + cricket stories, rendering, trend priority, full agent cycle."""
 import json
+import random
 import sqlite3
 from pathlib import Path
 
+import pytest
 import yaml
 
+from autoreel import copywriter
 from autoreel.agent import Agent
 from autoreel.config import load_config
 from autoreel.db import DB
 from autoreel.ff import duration, probe
+from autoreel.sources.base import SourceItem
 from autoreel.stats import cricket, football, maker, render
 from autoreel.trends import Topic
 from tests.cricsheet_fixture import make_zip
@@ -29,6 +33,11 @@ def season_file(cache: Path, season: str, results):
     (cache / f"en.1_{season}.json").write_text(json.dumps({"name": "test", "matches": matches}))
 
 
+@pytest.fixture(autouse=True)
+def four_team_league(monkeypatch):
+    monkeypatch.setattr(football, "MIN_TEAMS", 4)
+
+
 def football_cache(tmp: Path) -> Path:
     cache = tmp / "football"
     season_file(cache, "2010-11", [(2, 1), (0, 0), (5, 0), (1, 3)])
@@ -47,6 +56,35 @@ def test_football_stories(tmp_path, monkeypatch):
     assert "public domain" in race.licence.lower()
 
 
+def test_football_skips_leagues_with_missing_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(football, "season_names", lambda first, today=None: ["2010-11", "2011-12", "2012-13"])
+    cache = football_cache(tmp_path)
+    season_file(cache, "2012-13", [(1, 0)])
+    assert football.stories("en.1", cache, 2010)          # fine until one result goes missing
+    f = cache / "en.1_2011-12.json"
+    data = json.loads(f.read_text())
+    data["matches"].pop()
+    f.write_text(json.dumps(data))
+    assert football.stories("en.1", cache, 2010) == []
+
+
+def test_football_totals_leave_out_the_running_season(tmp_path, monkeypatch):
+    monkeypatch.setattr(football, "season_names", lambda first, today=None: ["2010-11", "2011-12", "2012-13"])
+    cache = football_cache(tmp_path)
+    season_file(cache, "2012-13", [(1, 0)])
+    f = cache / "en.1_2012-13.json"
+    data = json.loads(f.read_text())
+    f.write_text(json.dumps({"matches": data["matches"][:3]}))
+    race = next(s for s in football.stories("en.1", cache, 2010) if ":alltime" in s.id)
+    assert race.steps == ["2010/11", "2011/12"]
+
+
+def test_renamed_clubs_keep_one_total():
+    assert football.clean("FC Internazionale Milano") == football.clean("Inter") == "Inter"
+    assert football.clean("Club Atlético de Madrid") == football.clean("Atlético Madrid")
+    assert football.clean("Bayer 04 Leverkusen") == football.clean("Bayer Leverkusen")
+
+
 def test_cricket_stories(tmp_path):
     db = sqlite3.connect(":memory:")
     assert cricket.load_zip(make_zip(tmp_path / "ipl.zip"), "ipl", db) == 18
@@ -57,6 +95,26 @@ def test_cricket_stories(tmp_path):
     for name, value, _ in st["sixes"].ranking:
         assert f"{name} {value} sixes" in st["sixes"].facts
     assert cricket.load_zip(tmp_path / "ipl.zip", "ipl", db) == 0                # no double loading
+
+
+def test_cricket_season_is_the_year_played_and_super_overs_dont_count():
+    db = sqlite3.connect(":memory:")
+    db.executescript(cricket.SCHEMA)
+    six = {"overs": [{"deliveries": [{"batter": "A", "bowler": "B", "runs": {"batter": 6, "total": 6}}]}]}
+    run_six = {"batter": "A", "bowler": "B", "runs": {"batter": 6, "total": 6, "non_boundary": True}}
+    match = {"info": {"season": "2007/08", "dates": ["2008-04-18"], "teams": ["X", "Y"]},
+             "innings": [{"team": "X", **six}, {"team": "Y", "overs": [{"deliveries": [run_six]}]}, {"team": "Y", "super_over": True, **six}]}
+    cricket.load_match(match, "ipl:1", "ipl", db)
+    assert db.execute("SELECT season FROM matches").fetchall() == [("2008",)]
+    assert db.execute("SELECT COUNT(*), SUM(six) FROM balls").fetchone() == (2, 1)   # six run without a boundary
+    assert cricket.season_key({"season": "2011/12", "dates": ["2012-01-05"]}, "bbl") == "2011"
+
+
+def test_stat_copy_without_a_model_names_the_chart():
+    item = SourceItem(source="stats", source_id="x", title="Most sixes in IPL history", year=None, page_url="",
+                      download_url="", licence="", credit="", text="", meta={})
+    copy = copywriter.template_copy(item, random.Random(1))
+    assert copy["title"] == item.title and f"{copy['hook_line1']} {copy['hook_line2']}" == item.title
 
 
 def test_render_all_formats(tmp_path):

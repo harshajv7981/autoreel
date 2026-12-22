@@ -30,9 +30,9 @@ python run.py run --dry-run             # makes Shorts, uploads nothing
 python run.py review                    # lists them and writes data/review/index.html
 ```
 
-The first run makes four Shorts for each of three channels. In a test it took about 20 minutes and
-1.2 GB of disk, mostly film downloads and renders. Without a Claude key (or Ollama) the captions are
-generic ("A moment from ..."), which is fine for a trial but not for publishing.
+The first run makes four cricket and football stat Shorts, in about two minutes. Without a Claude key
+(or Ollama) the hook is just the chart's title, which is fine for a trial but dull to publish. The
+archive channels are slower: two of them took about 20 minutes and 1 GB, mostly film downloads.
 
 ## How it works
 
@@ -65,12 +65,12 @@ Footage and editing use free, open-source tools with no accounts. The AI steps u
 
 ## Channels
 
-Set up in `config.yaml`. The first three are on by default.
+Set up in `config.yaml`. Only the stats channel is on by default; switch others on with `enabled: true`.
 
 | Channel | What it posts | Default |
 |---|---|---|
-| `archive-trends` | Archival footage behind today's most-read stories | on |
-| `sports-action-history` | Sport and stunts from old newsreels and films | on |
+| `archive-trends` | Archival footage behind today's most-read stories | off |
+| `sports-action-history` | Sport and stunts from old newsreels and films | off |
 | `cricket-football-stats` | Animated charts from match data, no footage | on |
 | `classic-comedy` | Silent-film comedy | off |
 | `space-moments` | NASA launches and spacewalks | off |
@@ -122,9 +122,15 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
 | Ranking countdown | "Fastest fifties in IPL history" or "The biggest wins in the Premier League since 2010", #10 to #1 |
 | Duel | "Manchester City vs Liverpool: points since 2010" with racing lines and live counters |
 
-* **Data:** cricket from Cricsheet ball-by-ball files (IPL, T20Is, ODIs, Tests); football from openfootball
-  (Premier League, La Liga, Serie A, Bundesliga; dedicated to the public domain). Every description credits
-  the source. Check the current licence at cricsheet.org before monetizing.
+* **Data:** cricket from Cricsheet's IPL files; football from openfootball (Premier League, La Liga,
+  Bundesliga; dedicated to the public domain). Cricsheet's data is under the
+  [ODC Attribution License](https://opendatacommons.org/licenses/by/1.0/), so every description credits it
+  and names the licence.
+* **Left out on purpose:** Cricsheet's Tests, ODIs and T20Is start in late 2001 and
+  [omit Afghanistan's matches](https://cricsheet.org/withheld-matches), so "all-time" lists from them would be
+  wrong. A football league is skipped while any past season is missing results (Serie A, for now).
+* **How long it lasts:** about 22 charts, or 11 days at two a day. After that, new ones only come as new
+  matches are played.
 * **Trends:** when the IPL, Ashes, a World Cup or a league is trending on Wikipedia, its stories go first.
   An IPL trend never pulls Premier League stories.
 * **Honest numbers:** every number and name in the title, hook and description must appear in the
@@ -214,7 +220,7 @@ that's expected and harmless. Every description ends with one line saying which 
       warning once when you sign in - click Advanced → continue.
    3. Credentials → Create OAuth client ID → **Desktop app** → download JSON →
       save as `secrets/client_secret.json`.
-   4. `python run.py auth archive-trends` and sign in with the channel's Google account.
+   4. `python run.py auth cricket-football-stats` and sign in with the channel's Google account.
       Repeat for each channel that is on. On a server use `--headless` and SSH-forward port 8765.
 4. **Audio**: the default is each clip's own sound (`compose.audio: original`). Films made before 1928
    are silent, so any soundtrack on them was added later and may be copyrighted: those are muted.
@@ -318,5 +324,4 @@ affiliate_engine/          separate project: affiliate marketing engine
 python -m pytest tests -q
 ```
 
-No keys or YouTube account needed. CI covers `livecart/` and `affiliate_engine/`, not the Shorts
-agent, so run these before you push a change to it.
+No keys or YouTube account needed. CI runs them on every pull request that touches the agent.
