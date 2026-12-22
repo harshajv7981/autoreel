@@ -358,7 +358,7 @@ What it does, in order:
 
 It writes `events.jsonl` (a run manifest line, then transitions sorted by media time),
 `frames.jsonl` (every kept frame and its dHash), `summary.json` (counts per stream),
-`trace.jsonl` (wall-clock timings, below), `surges.jsonl` (every chat surge),
+`detections.jsonl` (every box the detector gave), `trace.jsonl` (wall-clock timings, below), `surges.jsonl` (every chat surge),
 `audio_surges.jsonl` (every crowd-loudness surge) and, with
 the score-bug reader on, `scorebug.jsonl` (every new stable score it read).
 Everything runs on media time, so the same input gives the same bytes on disk, over HTTP
@@ -486,7 +486,7 @@ state machine) sees only `refpipe/detector.py`'s `Detection`: class, box, confid
 the SKU if the detector named one, and `truth`, the label it came from, which only the
 oracle knows. A detector is a class with a `detect(frame)` method, registered in
 `DETECTORS` and picked by `detector.kind`; the frame offers whatever the detector asks
-the pipeline to decode. YOLOE on TensorRT goes in the same way.
+the pipeline to decode. Every box goes to `detections.jsonl`.
 
 Truth feeds the P0 modes that work from labels: tracking by label ID, qualification
 from the labels' flags, and scoring the pixel gates and the tracker. A detector without
@@ -500,18 +500,37 @@ qualify on geometry alone (size and the frame edge).
   this detector), and names the SKU from the colour. It knows nothing of the labels and
   only understands the synthetic colours; it is there to show the rest of the pipeline
   running on a detector's output.
+- `"yoloe"` (`refpipe/yoloe.py`): the real one, YOLOE-26 large at 640 px, prompted with
+  plain words for the category's classes (recall per class is in the P1 plan, piece 8). It drops boxes under `min_confidence_milli` (100). It
+  names no SKU (that is stage 2, P2), so no product event comes out yet; look at
+  `detections.jsonl`. It takes about 0.14 s a frame on an M4's CPU. It reads the half-resolution
+  frame, so record at 1280 px wide or more.
 
 ```
 python -m livecart.bench.harness.sweep --synthetic --preset detector --out /tmp/sweep
 ```
+
+To run YOLOE on a packaged or imported recording (about 1 GB to install, plus 80 MB of
+weights downloaded to `livecart/models/` on first use and checked against a fixed hash;
+Ultralytics and the weights are AGPL-3.0):
+
+```
+python -m pip install -r livecart/requirements-yoloe.txt
+echo '{"detector": {"kind": "yoloe"}, "tracker": {"kind": "iou"}, "qualify": {"source": "pixels"}}' > /tmp/yoloe.json
+python -m livecart.bench.harness.refpipe REC_DIR --labels LABELS_DIR --out /tmp/run --config /tmp/yoloe.json
+```
+
+`LABELS_DIR` may be an empty folder before the recording is labelled.
 
 ### Qualification gates
 
 With `"qualify": {"source": "pixels"}` (`refpipe/qualify.py`) a crop qualifies when its
 box's short side is at least `min_box_short_side_px` (blueprint 96), the box doesn't
 touch the frame edge (`edge_margin_px`, default 0), the detector's confidence is at
-least `min_confidence_milli` (350), and the 3x3 Laplacian of the full-resolution grey
-crop has a variance of at least `min_laplacian_var` (120). The first gate that fails is
+least `min_confidence_milli` (350; YOLOE replaces it for some classes, see
+`class_min_confidence` in `refpipe/yoloe.py`), and the crop is sharp: averaged down to
+about 64 px on its short side, the variance of its 3x3 Laplacian is at least
+`min_sharpness_milli` (115) thousandths of its grey variance plus 100. The first gate that fails is
 counted in `summary.json` (`rejected_small`, `_edge`, `_confidence`, `_blur`). The
 full-resolution frames come from a second decode per segment, which only runs with this
 on. The oracle reports confidence 1000, or 200 for occluded labels and for the share of

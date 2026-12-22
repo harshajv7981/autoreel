@@ -84,8 +84,8 @@ PRESETS: dict[str, dict[str, dict]] = {
     "qualify": {
         "labels": {"qualify": {"source": "labels"}},
         "pixels": {"qualify": {"source": "pixels"}},
-        "pixels_blur_60": {"qualify": {"source": "pixels", "min_laplacian_var": 60}},
-        "pixels_blur_240": {"qualify": {"source": "pixels", "min_laplacian_var": 240}},
+        "pixels_sharp_60": {"qualify": {"source": "pixels", "min_sharpness_milli": 60}},
+        "pixels_sharp_230": {"qualify": {"source": "pixels", "min_sharpness_milli": 230}},
         "pixels_low_conf_10pct": {"qualify": {"source": "pixels"}, "oracle": {"low_conf_ppm": 100_000}},
     },
     # P1: tracking from the boxes instead of the oracle's label IDs, clean and with the

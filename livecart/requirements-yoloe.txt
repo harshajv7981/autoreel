@@ -1,0 +1,4 @@
+# The real detector (detector.kind "yoloe"), about 1 GB with torch. Not needed for the
+# rest of the bench, and not installed in CI. Ultralytics is AGPL-3.0.
+-r requirements-dev.txt
+ultralytics>=8.4.253,<8.5

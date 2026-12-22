@@ -15,7 +15,7 @@ scoring of the pixel gates. A detector without truth needs the IoU tracker, and 
 crops qualify by the pixel gates or, with qualify.source "labels", by geometry alone
 (box size and the frame edge).
 
-Two detectors are behind it:
+Three detectors are behind it:
 - "oracle" (default, P0): the labelled boxes, with its noise knobs (oracle.py). The
   pipeline's log is byte for byte what it was before the interface.
 - "synth_colour" (P1): finds the synthetic recordings' products from the pixels alone,
@@ -23,6 +23,7 @@ Two detectors are behind it:
   the colour. It knows nothing of the labels, so it shows the rest of the pipeline
   working on a detector's output, mistakes included. It only understands the
   synthetic stream's colours.
+- "yoloe" (P1): the real one, for real footage (yoloe.py). It names no SKU.
 """
 from __future__ import annotations
 
@@ -72,6 +73,7 @@ class Detector(Protocol):
     has_truth: bool  # detections carry Truth
     needs_half_rgb: bool  # the pipeline must decode a half-resolution RGB frame
     gate_reason: str  # the reason logged when a voted SKU passes the SKU gate
+    class_min_confidence: dict[str, int]  # in thousandths; replaces qualify.min_confidence_milli for a class
 
     def detect(self, frame: Frame) -> list[Detection]: ...
 
@@ -91,6 +93,7 @@ class OracleDetector:
     has_truth = True
     needs_half_rgb = False
     gate_reason = "oracle_gate"
+    class_min_confidence = {}
 
     def __init__(self, cfg: dict, ctx: Context):
         self.oracle = Oracle(ctx.products, ctx.width, ctx.height, cfg["oracle"])
@@ -114,6 +117,7 @@ class SynthColourDetector:
     has_truth = False
     needs_half_rgb = True
     gate_reason = "colour_gate"
+    class_min_confidence = {}
 
     def __init__(self, cfg: dict, ctx: Context):
         from ...replay.synth.generate import SKUS
@@ -182,4 +186,9 @@ DETECTORS = {"oracle": OracleDetector, "synth_colour": SynthColourDetector}
 
 
 def make_detector(cfg: dict, ctx: Context) -> Detector:
-    return DETECTORS[cfg["detector"]["kind"]](cfg, ctx)
+    kind = cfg["detector"]["kind"]
+    if kind == "yoloe":
+        from .yoloe import YoloeDetector  # imports this module, and torch only when asked for
+
+        return YoloeDetector(cfg, ctx)
+    return DETECTORS[kind](cfg, ctx)

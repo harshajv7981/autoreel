@@ -24,10 +24,10 @@ and the P0 replay harness, and later the GPU engines that feed it.
 | 2 | **Cut detector** (3.3) | Done (PR 15): a colour-aware stand-in, from the same decode; finds all 117 cuts on the four sweep streams where luma alone found 92 | TransNetV2 speed at 16 streams | TransNetV2 accuracy |
 | 3 | **Score-bug reader and the stable-read rule** (3.4) | Done (PR 13): read the bug from the pixels instead of the labels, with "two identical reads in a row that differ from the last stable score". The synthetic seven-segment bug stands in for OCR; goal recall 1.0 with no false goals holds on it | nothing | each broadcaster's bug layout and the OCR engine (a real OCR model reads real bugs) |
 | 4 | **Tracker** (3.4) | Done (PR 14): an IoU tracker with a speed pass, replacing the label IDs the oracle hands out; tested with the oracle's jitter and drops, at discontinuities and across cuts | NvDCF inside DeepStream, behind the same interface | tuning on real motion |
-| 5 | **Qualification gates** (3.4) | Done (PR 17): size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default | nothing | the 96 px, 120 and 0.35 thresholds |
+| 5 | **Qualification gates** (3.4) | Done (PR 17): size, blur (Laplacian variance), confidence and edge gates on full-resolution crops, scored against the labels on a new textured synthetic style; off by default. The sharpness test is now relative to contrast (piece 8) | nothing | the 96 px and sharpness thresholds |
 | 6 | **Chat surge** (3.3) | Done (PR 16): Kleinberg two-state burst plus a lexicon rate, z-scored against a 10-minute baseline; 30 of 32 bursts found with 3 false surges on chat-only scenarios | nothing | tuning on real chat |
 | 7 | **Audio energy** (3.3) | Done in this PR: a loudness z-score from each segment's audio, with crowd noise in the synthetic stream instead of a steady tone; hears 15 of 18 goals, 1.3 s after the ball crosses the line, with no false alarms | nothing | PANNs or BEATs on real audio |
-| 8 | **Detector interface** (3.4) | Done (PR 19): one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
+| 8 | **Detector interface** (3.4) | Done (PR 19): one `Detector` interface with the oracle behind it, so YOLOE drops in later without touching the vote or the tracker; a pixel-only detector behind it resolves all 14 test products with no labels. YOLOE-26 large now runs behind it on CPU, measured on labelled photos, not yet on labelled video | YOLOE TensorRT FP16 engine and the 16-stream throughput | prompt sets and recall per class |
 | 9 | **DeepStream pipeline** (3.1) | nothing useful | all of it | the throughput gate runs on recorded streams |
 | 10 | **T-DEED goal spotter** (3.4) | nothing useful | training and inference | SoccerNet footage and labels |
 
@@ -353,6 +353,11 @@ is measured with a real detector on the labelled corpus, but it does show that a
 Laplacian threshold drops plain products, and that the threshold has to be set per
 camera and category on real footage.
 
+**Since then** real footage showed the same fault, and the test is now relative to the
+crop's contrast (piece 8). The table above is the old test. On two 60-second textured
+streams (720 sampled frames) gate recall goes from 0.88 to 1.00, the worst class from 0.43
+(headset) to 1.00, and gate precision from 0.88 to 0.85.
+
 ## Piece 8: the detector interface
 
 Before this piece the pipeline called the oracle directly and read its label ID, SKU
@@ -395,6 +400,70 @@ The pixel-only detector qualifies more crops (with no labels it judges the frame
 from its own box alone) and, on the textured streams, makes 10 more tracks. Neither
 changes what resolves; the differences aren't traced further, because this detector is
 a fixture that YOLOE will replace.
+
+**YOLOE** (`detector.kind: "yoloe"`, `refpipe/yoloe.py`) is in, on CPU. It finds the
+category's classes from text prompts and names no SKU, so it is scored on
+`detections.jsonl`, not on events.
+
+With no labelled desk recording yet, it was measured on 790 labelled photos from Open
+Images (validation and test, CC BY 2.0, a seeded sample of up to 150 per class). Recall
+counts items that are not occluded, not cut off and at least 5% of the picture's width on
+their short side; a hit is the right class at IoU 0.5. The blueprint's own prompts
+("mechanical keyboard", "gaming mouse") did badly, and plain words with a few synonyms did
+much better. The wordings were picked on half the photos and the gains held on the other half.
+The table is all photos, at the 0.35 qualification gate and at the detector's 0.10 floor.
+
+| Class | Items | Recall at 0.35, blueprint prompts | Recall at 0.35 | Recall at 0.10 | Precision at 0.35 |
+| --- | --- | --- | --- | --- | --- |
+| mechanical_keyboard | 95 | 0.18 | 0.83 | 0.91 | 0.84 |
+| gaming_mouse | 92 | 0.57 | 0.85 | 0.89 | 0.89 |
+| ball | 114 | 0.25 | 0.78 | 0.82 | 0.99 |
+| monitor | 120 | 0.09 | 0.31 | 0.87 | 0.84 |
+| microphone | 89 | 0.45 | 0.46 | 0.57 | 0.71 |
+| headset | 103 | 0.17 | 0.18 | 0.30 | 0.50 |
+
+So no class reaches the P1 line of 0.90 at a single 0.35 gate. Monitors are found but
+scored low, so YOLOE has its own cutoffs per class (`class_min_confidence`): the best
+recall that keeps precision at 0.75 on half the photos, else 0.35. On the other half:
+
+| Class | Cutoff | Recall, 0.35 to cutoff | Precision, 0.35 to cutoff |
+| --- | --- | --- | --- |
+| monitor | 0.10 | 0.33 to 0.86 | 0.86 to 0.74 |
+| ball | 0.25 | 0.76 to 0.80 | 0.98 to 0.97 |
+| mechanical_keyboard | 0.30 | 0.77 to 0.77 | 0.86 to 0.83 |
+
+Mouse gains nothing from a lower cutoff at that precision, and headset and microphone
+never reach 0.75, so they stay at 0.35. Headsets and microphones are really missed, though
+Open Images counts earbuds and loose cables as headphones, which makes headset look worse
+than it is. Gaming chair, controller, webcam, boot, jersey and glove aren't measured. These
+are photos, not a stream, so this doesn't replace the P1 number.
+
+It also ran through the whole pipeline on a 7-minute 1080p keyboard review (CC BY-SA 4.0).
+In 20 sampled frames every keyboard box was on a keyboard, held up, tilted or on a web
+page. It also called the body of the reviewer's microphone a webcam in most frames. On a
+second clip it boxed laptop keyboards as mechanical_keyboard: telling those apart is left
+to stage 2.
+
+**The sharpness gate, changed.** With the blueprint's test (Laplacian variance of at least
+120), only 17 of the review's 104 keyboard boxes qualified, and 36 failed on blur, many of
+them dark keyboards in focus. That test measures contrast as much as focus. The gate now
+averages the crop down to about 64 px on its short side and compares the Laplacian's
+variance with the crop's own grey variance (`sharp_enough` in `refpipe/qualify.py`).
+
+It was chosen on the photos: clear items as they are, darkened to 35%, and blurred (a
+Gaussian of 3 px on a crop 224 px on its short side), each also with sensor noise. Twenty
+measures were compared, each at the threshold that passes at most 10% of blurred copies on
+half the photos; this one had the best balance. Share passing on the other half (244 items):
+
+| Test | As shot | Darkened | Blurred | Worst class, sharp and dark |
+| --- | --- | --- | --- | --- |
+| Laplacian variance 120 | 0.74 | 0.19 | 0.00 to 0.01 | 0.34 (mouse) |
+| **Relative to contrast, 0.115** | **0.91** | **0.88** | **0.03 to 0.11** | **0.67 (ball)** |
+
+On the review, which had no part in the choice, 45 of the 104 keyboard boxes now qualify.
+The 8 it still calls blurred include the ones smeared by movement; a few are readable. The
+price is a more lenient gate: 148 of the 218 boxes of the out-of-focus monitor that
+reach it pass, against 13 before. The vote and the stage-2 resolver have to cope with those.
 
 ## Piece 7: the audio energy signal
 
