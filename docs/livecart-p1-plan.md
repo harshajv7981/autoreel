@@ -435,14 +435,37 @@ recall that keeps precision at 0.75 on half the photos, else 0.35. On the other 
 Mouse gains nothing from a lower cutoff at that precision, and headset and microphone
 never reach 0.75, so they stay at 0.35. Headsets and microphones are really missed, though
 Open Images counts earbuds and loose cables as headphones, which makes headset look worse
-than it is. Gaming chair, controller, webcam, boot, jersey and glove aren't measured. These
+than it is (both looked at again below). Gaming chair, controller, webcam, boot, jersey and glove aren't measured. These
 are photos, not a stream, so this doesn't replace the P1 number.
 
 It also ran through the whole pipeline on a 7-minute 1080p keyboard review (CC BY-SA 4.0).
 In 20 sampled frames every keyboard box was on a keyboard, held up, tilted or on a web
-page. It also called the body of the reviewer's microphone a webcam in most frames. On a
+page. It also called the body of the reviewer's microphone a webcam in most frames (improved below). On a
 second clip it boxed laptop keyboards as mechanical_keyboard: telling those apart is left
 to stage 2.
+
+**Headsets and microphones, looked at again.** Going through every label by eye, 28 of the 103
+headset items and 13 of the 89 microphones weren't fair tests: earbuds, tangled cables, a
+pillow, a pen, or a box mostly around something else. Without them the real fault shows:
+headphones filling at least 60% of the photo were found 6% of the time at 0.35, smaller
+ones 56%. YOLOE can also search from example pictures, so the headset class now has, next to
+its words, the mean visual embedding of 15 headphones ("headset pictures" in
+`refpipe/yoloe.py`). The examples came from one quarter of the photos, the choice was made
+on a second quarter, and this is the other half:
+
+| Class, at 0.35 | Items | Recall before | Recall after | Precision before | Precision after |
+| --- | --- | --- | --- | --- | --- |
+| headset | 38 | 0.18 | 0.74 | 0.57 | 0.80 |
+| microphone | 40 | 0.47 | 0.50 | 0.75 | 0.75 |
+
+The other classes move by 0.02 at most. At the 0.10 floor headset recall is 0.92, with
+precision 0.70. A smaller input picture helped large headphones too, but less.
+
+Example pictures did nothing for microphones, where the examples are nearly all stage microphones.
+The added words "condenser microphone" barely change the photos; they are there because
+the review's desk microphone was labelled a webcam. Over the whole review its best label is
+now microphone in 147 of 207 frames (19 of 205 before) and webcam in 60 (186 before). That
+is one microphone in one video. Microphone close-ups are still missed, and need examples of desk microphones.
 
 **The sharpness gate, changed.** With the blueprint's test (Laplacian variance of at least
 120), only 17 of the review's 104 keyboard boxes qualified, and 36 failed on blur, many of

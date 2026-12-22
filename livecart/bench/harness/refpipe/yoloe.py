@@ -13,6 +13,11 @@ folder the encoder may be downloaded to:
     pip install git+https://github.com/ultralytics/CLIP.git
     python -m livecart.bench.harness.refpipe.yoloe
 
+"headset pictures" is not text: words miss headphones that fill the picture, so it is the
+mean of YOLOE's visual embeddings (YOLOEVPSegPredictor.get_vpe at 640 px, each scaled to
+length 1) of 15 headphones in Open Images photos. Their image IDs and boxes are in the
+file's "headset pictures sources"; a rebuild keeps the embedding as it is.
+
 Needs livecart/requirements-yoloe.txt. Ultralytics and its weights are AGPL-3.0.
 """
 from __future__ import annotations
@@ -34,8 +39,8 @@ PROMPTS = {  # category -> class -> wordings
     "gear": {
         "mechanical_keyboard": ["keyboard", "laptop keyboard"],
         "gaming_mouse": ["mouse"],
-        "headset": ["headset", "headphones", "earphones"],
-        "microphone": ["microphone", "mic"],
+        "headset": ["headset", "headphones", "earphones", "headset pictures"],
+        "microphone": ["microphone", "mic", "condenser microphone"],
         "gaming_chair": ["gaming chair"],
         "monitor": ["monitor", "television", "screen", "computer monitor"],
         "controller": ["game controller"],
@@ -48,6 +53,7 @@ PROMPTS = {  # category -> class -> wordings
         "ball": ["soccer ball"],
     },
 }
+PICTURES = "headset pictures"  # made from example photos, not from text
 SAME_ITEM_PPM = 600_000  # two boxes of one class overlapping more than this are one item
 
 
@@ -109,8 +115,11 @@ class YoloeDetector:
 
 def build_prompts() -> None:
     names = [w for classes in PROMPTS.values() for words in classes.values() for w in words]
-    pe = load_weights().get_text_pe(names)
-    np.savez(EMBEDDINGS, embeddings=pe.cpu().numpy().astype(np.float32), names=np.array(names))
+    with np.load(EMBEDDINGS, allow_pickle=False) as f:
+        old = dict(f)
+    pe = load_weights().get_text_pe(names).cpu().numpy().astype(np.float32)
+    pe[:, names.index(PICTURES)] = old["embeddings"][:, old["names"].tolist().index(PICTURES)]
+    np.savez(EMBEDDINGS, **{**old, "embeddings": pe, "names": np.array(names)})
 
 
 if __name__ == "__main__":
