@@ -84,7 +84,7 @@ def test_a_malformed_reply_is_retried_not_dropped():
     from types import SimpleNamespace
     good = ('{"options": [{"hook_line1": "Most sixes", "hook_line2": "of 1,243 games", "keyword": "sixes",'
             ' "title": "Who hit the most sixes in 1,243 games"}], "description": "The biggest six hitters, side by side'
-            ' on one chart.", "beats": ["Every season on one chart", "All 1243 matches counted"]}')
+            ' on one chart.", "unused": 0}')
     replies = iter(["{not json}", good])
     item = SimpleNamespace(title="Most sixes", year=None, text="1243 matches", source="stats")
     copy = copywriter.write(SimpleNamespace(text=lambda *a, **k: next(replies)), item, {}, "plain", seed=1)

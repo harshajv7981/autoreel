@@ -13,7 +13,7 @@ from autoreel.config import load_config
 from autoreel.db import DB
 from autoreel.ff import duration, probe
 from autoreel.sources.base import SourceItem
-from autoreel.stats import cricket, football, maker, render
+from autoreel.stats import StatStory, cricket, football, maker, ranking, render
 from autoreel.trends import Topic
 from tests.cricsheet_fixture import make_zip
 
@@ -77,6 +77,44 @@ def test_football_totals_leave_out_the_running_season(tmp_path, monkeypatch):
     f.write_text(json.dumps({"matches": data["matches"][:3]}))
     race = next(s for s in football.stories("en.1", cache, 2010) if ":alltime" in s.id)
     assert race.steps == ["2010/11", "2011/12"]
+
+
+def test_a_top_ten_never_drops_some_of_a_tie():
+    base = dict(sport="cricket", competition="ipl")
+    def names(values):
+        got = ranking([(f"p{i}", v, "") for i, v in enumerate(values)], base, "id", "t", "s", "runs", "x")
+        return [v for _, v, _ in got[0].ranking] if got else None
+    assert names([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0]) == [9, 8, 7, 6, 5, 4, 3, 2, 1]
+    assert names([9, 8, 7, 6, 5, 4, 3, 2, 1, 1]) == [9, 8, 7, 6, 5, 4, 3, 2, 1, 1]
+    assert names([9, 8] + [1] * 12) is None                       # two names and a crowd is no chart
+
+
+def test_unbeaten_runs_cross_seasons_but_not_a_relegation():
+    def m(home, hg, ag, away):
+        return {"home": home, "away": away, "hg": hg, "ag": ag}
+    seasons = {"2010-11": [m("A", 0, 1, "B"), m("A", 1, 0, "B"), m("C", 1, 0, "B")],
+               "2011-12": [m("A", 2, 2, "B")], "2012-13": [m("C", 1, 0, "B"), m("A", 3, 0, "B")]}
+    got = football.streaks(seasons, list(seasons), lambda f, a: f >= a)
+    assert ("A", 3, "2010/11 to 2012/13") in got                  # a draw keeps it going
+    assert [r for r in got if r[0] == "C"] == [("C", 1, "2010/11"), ("C", 1, "2012/13")]
+
+
+def test_ducks_fours_and_an_old_cache(tmp_path):
+    db = sqlite3.connect(":memory:")
+    db.executescript(cricket.SCHEMA.replace(", four INTEGER", ""))
+    db.execute("INSERT INTO matches(id, comp) VALUES ('ipl:gone', 'ipl')")
+    assert cricket.load_zip(make_zip(tmp_path / "ipl.zip"), "ipl", db) == 18           # loaded afresh
+    assert db.execute("SELECT COUNT(*) FROM matches WHERE id='ipl:gone'").fetchone() == (0,)
+    db.executescript("DELETE FROM balls; DELETE FROM matches;")
+    def ball(batter, runs, out=None, **extra):
+        return {"batter": batter, "bowler": "Z", "runs": {"batter": runs, "total": runs, **extra},
+                **({"wickets": [{"kind": "run out", "player_out": out}]} if out else {})}
+    balls = [ball("A", 4), ball("A", 4, non_boundary=True)] + [ball("A", 1, out=f"never faced {i}") for i in range(5)]
+    cricket.load_match({"info": {"dates": ["2024-04-01"], "teams": ["X", "Y"]},
+                        "innings": [{"team": "X", "overs": [{"deliveries": balls}]}]}, "ipl:1", "ipl", db)
+    assert db.execute("SELECT SUM(four) FROM balls").fetchone() == (1,)                # one was all run
+    ducks = next(s for s in cricket.stories("ipl", db) if ":ducks:" in s.id)
+    assert len(ducks.ranking) == 5 and all(v == 1 for _, v, _ in ducks.ranking)
 
 
 def test_renamed_clubs_keep_one_total():
@@ -144,6 +182,17 @@ def test_trend_priority_ipl_not_premier_league(tmp_path, monkeypatch):
     top = ranked[0]
     assert top[1].sport == "cricket" and top[2] is ipl
     assert all(m is None for _, s, m in ranked if s.sport == "football")
+    team = Topic("Australia national cricket team", "On this day in 1957", 2.0, kind="sport")
+    top = maker.prioritise(fb + ck, [team], seed=1)[0]
+    assert top[1].sport == "cricket" and top[2] is None           # goes first, but an IPL video doesn't link to it
+    nfl = Topic("Tommy DeVito (American football)", "#5 most-read", 2.0, kind="sport")
+    assert max(p for p, _, _ in maker.prioritise(fb + ck, [nfl], seed=1)) < 1
+
+
+def test_clubs_level_on_points_follow_the_league_rule():
+    games = [{"home": "A", "away": "B", "hg": 1, "ag": 0}, {"home": "B", "away": "C", "hg": 5, "ag": 0}]
+    assert football.standings(games, head_to_head=False) == ["B", "A", "C"]       # goal difference
+    assert football.standings(games, head_to_head=True) == ["A", "B", "C"]        # A beat B
 
 
 def test_stats_channel_cycle(project, tmp_path, monkeypatch):
@@ -168,3 +217,52 @@ def test_stats_channel_cycle(project, tmp_path, monkeypatch):
     for r in rows:
         a.db.set_clip(r["id"], status="approved")
     assert build_weekly(cfg, a.db, a.llm, cfg.channels[0], force=True) is None   # long-form off for stats
+
+
+def test_sports_share_each_batch(project, monkeypatch):
+    cfg_path = project / "config.yaml"
+    data = yaml.safe_load(cfg_path.read_text())
+    data["channels"] = [{"name": "stats", "enabled": True, "token": "./secrets/t.json", "longform": False,
+                         "voice": "plain", "clip_seconds": [15, 45], "buffer": 4, "tags": ["sports data"],
+                         "sources": [{"type": "stats", "sport": "cricket", "use_trends": False},
+                                     {"type": "stats", "sport": "football", "use_trends": False}]}]
+    cfg_path.write_text(yaml.safe_dump(data))
+    cfg = load_config(cfg_path)
+    charts = {"cricket": 6, "football": 3}
+    monkeypatch.setattr(maker, "gather", lambda cfg, spec: [
+        StatStory(id=f"{spec['sport']}:{i}", sport=spec["sport"], competition="x", kind="ranking", title=f"Chart {i}",
+                  subtitle="", unit="", keywords=["x"]) for i in range(charts[spec["sport"]])])
+    monkeypatch.setattr(render, "render", lambda st, copy, out, seed: out.touch())
+    monkeypatch.setattr("autoreel.ff.duration", lambda path: 20.0)
+    a = Agent(cfg, DB(cfg.paths.state_db))
+    monkeypatch.setattr(a.scenes, "roll", lambda *args: False)
+
+    def fill():
+        """Run once; the sports of the Shorts now waiting, oldest first."""
+        a.fill_channel(cfg.channels[0])
+        return [a.db.source_row(r["source_row"])["source_id"].split(":")[0] for r in a.db.clips("review")]
+
+    def post(n):
+        for r in a.db.clips("review")[:n]:
+            a.db.set_clip(r["id"], status="uploaded", publish_at="2020-01-01T00:00:00Z")
+
+    assert fill() == ["cricket", "football", "cricket", "football"]
+    top_ups = []
+    for _ in range(3):                                      # one posted, one made
+        post(1)
+        top_ups.append(fill()[-1])
+    assert top_ups == ["cricket", "football", "cricket"]    # that was the last football chart
+    post(4)
+    assert fill() == ["cricket", "cricket"]                 # cricket fills the gap until it runs out too
+
+
+def test_a_race_keeps_early_leaders_who_fade():
+    db = sqlite3.connect(":memory:")
+    db.executescript(cricket.SCHEMA)
+    for season, names in (("2008", ["Early"]), ("2009", [f"late{i}" for i in range(14)])):
+        db.execute("INSERT INTO matches(id, comp, season) VALUES (?, 'ipl', ?)", (season, season))
+        db.executemany("INSERT INTO balls(match_id, inning, seq, batter, bowler, runs_bat, runs_total, wide, noball, six, "
+                       "four) VALUES (?, 1, ?, ?, 'Z', ?, 0, 0, 0, 0, 0)",
+                       [(season, i, n, 1 if n == "Early" else 50) for i, n in enumerate(names)])
+    race = next(s for s in cricket.stories("ipl", db) if ":runs_race:" in s.id)
+    assert race.series["Early"] == [1, 1] and "Early" not in race.facts

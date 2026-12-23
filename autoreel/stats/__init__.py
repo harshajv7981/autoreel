@@ -35,3 +35,30 @@ def fmt(v: float, unit: str = "") -> str:
     if unit in ("economy", "strike rate", "average"):
         return f"{v:.2f}"
     return f"{int(round(v)):,}"
+
+
+def numbered(items) -> str:
+    """"#1 ...; #2 ...": the copywriter reads positions from the facts instead of counting them."""
+    return "; ".join(f"#{i} {x}" for i, x in enumerate(items, 1))
+
+
+def top_ten(rows: list, low: bool = False) -> list:
+    """The ten best (name, value, ...) rows, or none if that leaves under five.
+
+    When the cut would keep some of the names tied for last place and drop others, it stops above the tie.
+    """
+    rows = sorted(rows, key=lambda r: r[1], reverse=not low)
+    if len(rows) > 10 and rows[9][1] == rows[10][1]:
+        rows = [r for r in rows[:10] if r[1] != rows[9][1]]
+    return rows[:10] if len(rows) >= 5 else []
+
+
+def ranking(rows: list, base: dict, id: str, title: str, subtitle: str, unit: str, summary: str,
+            low: bool = False) -> list[StatStory]:
+    """A top ten from (name, value, detail) rows, as a list of one story, or none if it can't be fair."""
+    rows = top_ten(rows, low)
+    if not rows:
+        return []
+    facts = numbered(f"{n} {fmt(v, unit)} {unit}" + (f" ({d})" if d else "") for n, v, d in rows)
+    return [StatStory(id=id, kind="ranking", title=title, subtitle=subtitle, unit=unit, ranking=rows,
+                      facts=f"{title} ({subtitle}): {facts}.", summary=summary, **base)]

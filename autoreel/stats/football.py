@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import log
-from . import StatStory, fmt
+from . import StatStory, fmt, numbered, ranking, top_ten
 
 RAW = "https://raw.githubusercontent.com/openfootball/football.json/master/{season}/{code}.json"
 LEAGUES = {"en.1": "Premier League", "es.1": "La Liga", "de.1": "Bundesliga", "it.1": "Serie A",
@@ -91,6 +91,44 @@ def complete(matches: list[dict]) -> bool:
     return len(teams) >= MIN_TEAMS and len(matches) >= len(teams) * (len(teams) - 1)
 
 
+def standings(ms: list[dict], head_to_head: bool) -> list[str]:
+    """Clubs in table order. Level on points: goal difference, or in La Liga the games between them first."""
+    def tally(games):
+        t = defaultdict(lambda: [0, 0, 0])                 # points, goal difference, goals
+        for m in games:
+            for club, p, gf, ga in ((m["home"], _points(m)[0], m["hg"], m["ag"]),
+                                    (m["away"], _points(m)[1], m["ag"], m["hg"])):
+                t[club] = [t[club][0] + p, t[club][1] + gf - ga, t[club][2] + gf]
+        return t
+
+    full = tally(ms)
+
+    def key(club):
+        level = {c for c in full if full[c][0] == full[club][0]}
+        mini = tally(m for m in ms if {m["home"], m["away"]} <= level)[club] if head_to_head else []
+        return [full[club][0], *mini[:2], *full[club][1:]]
+    return sorted(full, key=key, reverse=True)
+
+
+def streaks(seasons: dict, names: list[str], keep) -> list[tuple]:
+    """Each club's runs of matches where keep(goals for, goals against) holds, as (club, length, seasons)."""
+    runs, live, last = [], {}, {}
+    for k, s in enumerate(names):
+        for m in seasons[s]:
+            for t, gf, ga in ((m["home"], m["hg"], m["ag"]), (m["away"], m["ag"], m["hg"])):
+                if last.get(t, k) < k - 1 and t in live:   # spent a season in another division
+                    runs.append((t, *live.pop(t)))
+                last[t] = k
+                if keep(gf, ga):
+                    n, first, _ = live.get(t, (0, s, s))
+                    live[t] = (n + 1, first, s)
+                elif t in live:
+                    runs.append((t, *live.pop(t)))
+    runs += [(t, *r) for t, r in live.items()]
+    year = lambda s: s.replace("-", "/")  # noqa: E731
+    return [(t, n, year(a) if a == b else f"{year(a)} to {year(b)}") for t, n, a, b in runs]
+
+
 def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]:
     league = LEAGUES.get(code, code)
     the_league = league if league.startswith(("La ", "Serie ", "Ligue ")) else f"the {league}"
@@ -120,7 +158,7 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
             tot[m["away"]] += b
         for t in teams:
             series[t].append(tot[t])
-    top = sorted(teams, key=lambda t: tot[t], reverse=True)[:12]
+    top = sorted(teams, key=lambda t: tot[t], reverse=True)      # all clubs: early leaders fade
     span = f"{names[0][:4]}-{names[-1][-2:]}"
     note = "points won in matches, before any deductions"
     final = sorted(((t, tot[t]) for t in top), key=lambda kv: kv[1], reverse=True)
@@ -129,7 +167,7 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
         title=f"Most {league} points since {names[0][:4]}", subtitle="Points won in matches, season by season",
         unit="points", steps=[s.replace("-", "/") for s in names], series={t: series[t] for t in top},
         facts=f"{league} total points from {names[0]} to {names[-1]} ({note}): " +
-              "; ".join(f"{t} {fmt(v)}" for t, v in final[:10]) + f". Seasons: {len(names)}.",
+              numbered(f"{t} {fmt(v)}" for t, v in final[:10]) + f". Seasons: {len(names)}.",
         summary=f"Which club has collected the most {league} points since {names[0][:4]}", **base))
 
     # 2) title race, week by week: the running season once it has enough results, else the last full one
@@ -150,7 +188,7 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
                 i += 1
             for t in cteams:
                 ser[t].append(pts[t])
-        top = sorted(cteams, key=lambda t: pts[t], reverse=True)[:10]
+        top = standings(ms, head_to_head=code == "es.1" and cur in done)
         played = defaultdict(int)
         for m in ms:
             played[m["home"]] += 1
@@ -162,19 +200,20 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
             unit="points", steps=[d[5:].replace("-", "/") for d in bins] if len(bins) == len(ser[top[0]])
             else [str(k + 1) for k in range(len(ser[top[0]]))],
             series={t: ser[t] for t in top},
-            facts=f"{league} {cur} {state} ({note}): " + "; ".join(f"{t} {fmt(pts[t])} points" for t in top) + ".",
+            facts=f"{league} {cur} {state} ({note}): " + numbered(f"{t} {fmt(pts[t])} points" for t in top[:10]) + ".",
             summary=f"How the {league} {cur} table developed", **base))
 
     # 3) biggest wins
     allm = [m for s in names for m in seasons[s]]
-    big = sorted(allm, key=lambda m: (abs(m["hg"] - m["ag"]), m["hg"] + m["ag"]), reverse=True)[:10]
-    rank = [(f"{m['home']} {m['hg']}-{m['ag']} {m['away']}", abs(m["hg"] - m["ag"]), m["date"][:10]) for m in big]
-    out.append(StatStory(
-        id=f"fb:{code}:biggest_wins:{len(allm)}", kind="ranking",
-        title=f"The biggest wins in {the_league} since {names[0][:4]}", subtitle="Ranked by goal margin",
-        unit="goal margin", ranking=rank,
-        facts=f"Biggest {league} wins since {names[0][:4]}: " + "; ".join(f"{n} on {d}" for n, _, d in rank) + ".",
-        summary=f"Ten most lopsided {league} results since {names[0][:4]}", **base))
+    rank = top_ten([(f"{m['home']} {m['hg']}-{m['ag']} {m['away']}", abs(m["hg"] - m["ag"]), m["date"][:10])
+                    for m in sorted(allm, key=lambda m: m["hg"] + m["ag"], reverse=True)])
+    if rank:
+        out.append(StatStory(
+            id=f"fb:{code}:biggest_wins:{len(allm)}", kind="ranking",
+            title=f"The biggest wins in {the_league} since {names[0][:4]}", subtitle="Ranked by goal margin",
+            unit="goal margin", ranking=rank,
+            facts=f"Biggest {league} wins since {names[0][:4]}: " + numbered(f"{n} on {d}" for n, _, d in rank) + ".",
+            summary=f"The most lopsided {league} results since {names[0][:4]}", **base))
 
     # 4) most goals in a single season (club)
     rows = []
@@ -184,22 +223,62 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
             g[m["home"]] += m["hg"]
             g[m["away"]] += m["ag"]
         rows += [(t, v, s.replace("-", "/")) for t, v in g.items()]
-    if rows:
-        best = sorted(rows, key=lambda r: r[1], reverse=True)[:10]
+    best = top_ten(rows)
+    if best:
         out.append(StatStory(
             id=f"fb:{code}:most_goals_season:{done[-1]}", kind="ranking",
             title=f"Most goals in one {league} season since {names[0][:4]}", subtitle="Club goals in a season",
             unit="goals", ranking=[(f"{t} ({s})", v, s) for t, v, s in best],
             facts=f"Most {league} goals in a season since {names[0][:4]}: " +
-                  "; ".join(f"{t} {v} goals in {s}" for t, v, s in best) + ".",
+                  numbered(f"{t} {v} goals in {s}" for t, v, s in best) + ".",
             summary=f"The highest-scoring {league} seasons by a club", **base))
 
-    # 5) duel: the two biggest clubs by all-time points
-    if len(final) >= 2:
-        a, b = final[0][0], final[1][0]
+    # 5) more club records
+    since = f"since {names[0][:4]}"
+    table = defaultdict(lambda: [0, 0])                    # (club, season) -> points, goals conceded
+    clean_sheets, goals = defaultdict(int), {t: [0] * len(names) for t in teams}
+    for k, s in enumerate(names):
+        for m in seasons[s]:
+            for t, gf, ga, p in ((m["home"], m["hg"], m["ag"], _points(m)[0]), (m["away"], m["ag"], m["hg"], _points(m)[1])):
+                row = table[t, s.replace("-", "/")]
+                row[0] += p
+                row[1] += ga
+                clean_sheets[t] += ga == 0
+                for q in range(k, len(names)):
+                    goals[t][q] += gf
+    year = f"{names[-1]}:{len(allm)}"
+    window = f"{names[0]} to {names[-1]}".replace("-", "/")     # a run can start before or go on after it
+    for sid, title, subtitle, unit, rows, summary, low in (
+        ("season_points", f"Most points in a {league} season {since}", "Points won in matches", "points",
+         [(t, v[0], s) for (t, s), v in table.items()], f"The best {league} seasons by points", False),
+        ("fewest_points", f"Fewest points in a {league} season {since}", "Points won in matches", "points",
+         [(t, v[0], s) for (t, s), v in table.items()], f"The worst {league} seasons by points", True),
+        ("best_defence", f"Best {league} defences {since}", "Fewest goals conceded in a season",
+         "goals conceded", [(t, v[1], s) for (t, s), v in table.items()], f"The meanest {league} defences", True),
+        ("clean_sheets", f"Most {league} clean sheets {since}", "Matches without conceding, clubs", "clean sheets",
+         [(t, v, "") for t, v in clean_sheets.items()], f"Who keeps the most {league} clean sheets", False),
+        ("unbeaten", f"Longest {league} unbeaten runs {since}", f"Matches in a row without losing, {window}",
+         "matches", streaks(seasons, names, lambda f, a: f >= a), f"The longest {league} unbeaten runs", False),
+        ("winning", f"Longest {league} winning runs {since}", f"Wins in a row, {window}", "wins",
+         streaks(seasons, names, lambda f, a: f > a), f"The longest {league} winning runs", False),
+        ("goal_fests", f"Highest-scoring {league} matches {since}", "Goals by both teams together", "goals",
+         [(f"{m['home']} {m['hg']}-{m['ag']} {m['away']}", m["hg"] + m["ag"], m["date"][:10]) for m in allm],
+         f"The {league} matches with the most goals", False)):
+        out += ranking(rows, base, f"fb:{code}:{sid}:{year}", title, subtitle, unit, summary, low)
+    top = sorted(teams, key=lambda t: goals[t][-1], reverse=True)
+    out.append(StatStory(
+        id=f"fb:{code}:goals_race:{year}", kind="bar_race", title=f"Most {league} goals {since}",
+        subtitle="Goals scored, season by season", unit="goals", steps=[s.replace("-", "/") for s in names],
+        series={t: goals[t] for t in top},
+        facts=f"{league} goals from {names[0]} to {names[-1]}: " +
+              numbered(f"{t} {fmt(goals[t][-1])}" for t in top[:10]) + f". Seasons: {len(names)}.",
+        summary=f"Which club has scored the most {league} goals {since}", **base))
+
+    # 6) duels: the top two clubs by all-time points, and the next two down
+    for (a, _), (b, _) in zip(final[0:4:2], final[1:4:2]):
         out.append(StatStory(
             id=f"fb:{code}:duel:{a}:{b}:{names[-1]}", kind="duel",
-            title=f"{a} vs {b}: {league} points since {names[0][:4]}", subtitle="Points won in matches",
+            title=f"{a} vs {b}: {league} points", subtitle=f"Points won in matches {since}",
             unit="points", steps=[s.replace("-", "/") for s in names], series={a: series[a], b: series[b]},
             facts=f"{a} {fmt(tot[a])} points and {b} {fmt(tot[b])} points in {the_league} from {names[0]} to "
                   f"{names[-1]} ({note}), a gap of {fmt(abs(tot[a] - tot[b]))}.",

@@ -1,6 +1,7 @@
 """Turns stat stories into posted Shorts: pick (trends first) -> grounded copy -> render -> queue."""
 import copy as _copy
 import random
+import re
 import sqlite3
 import time
 from datetime import date
@@ -9,6 +10,10 @@ from pathlib import Path
 from .. import copywriter, log, trends, variety, visuals
 from ..sources.base import SourceItem
 from . import StatStory, cricket, football, render
+
+
+SPORTS = {"cricket", "football", "soccer"}
+GRIDIRON = re.compile(r"american football|national football league|\bnfl\b|super bowl|college football")
 
 
 def gather(cfg, spec) -> list[StatStory]:
@@ -49,9 +54,11 @@ def prioritise(stories: list[StatStory], topics: list, seed: int) -> list[tuple[
             hay = f" {t.title} {t.why} ".lower().replace("_", " ")
             if st.sport == "football" and ("cricket" in hay or "indian premier league" in hay):
                 continue
-            if any(f" {k} " in hay or f" {k}" in hay for k in st.keywords):
-                if t.score > best:
-                    best, match = t.score, t
+            if GRIDIRON.search(f"{hay} {t.facts.lower()}"):
+                continue
+            if any(f" {k}" in hay for k in st.keywords) and t.score > best:
+                # the sport trending moves its charts up; only the competition itself is worth a link and a mention
+                best, match = t.score, t if any(f" {k}" in hay for k in st.keywords if k not in SPORTS) else None
         kind_bonus = {"bar_race": 0.3, "ranking": 0.25, "duel": 0.2}.get(st.kind, 0) * rng.random()
         scored.append((best + kind_bonus, st, match))
     return sorted(scored, key=lambda x: x[0], reverse=True)

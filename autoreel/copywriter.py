@@ -73,7 +73,7 @@ def lint(copy: dict, facts: str) -> list[str]:
         problems.append("no hashtags in the title")
 
     beats = copy.get("beats") or []
-    if not isinstance(beats, list) or not 2 <= len(beats) <= 3:
+    if "beats" in copy and (not isinstance(beats, list) or not 2 <= len(beats) <= 3):
         problems.append("beats must be a list of 2-3 short captions")
         beats = beats if isinstance(beats, list) else []
     for b in beats:
@@ -113,8 +113,13 @@ and say what is being counted (runs, wickets, sixes, goals, points).
 Good hooks: "357 sixes / and still number one", "7,329 runs / only gets you second".
 Bad hooks: "One Man Owns" (owns what?), "RG Sharma's gap" (unclear), "Huge run pile" (nobody talks like that).
 Never say how big or small a lead is ("nobody is close", "miles ahead"): give both numbers and let viewers judge.
+Take positions only from the # numbers in the notes; never count them yourself.
 Make the 4 options different in shape: the record itself, a comparison of two names, a surprising detail lower
 down the list, a plain question the chart answers. Don't reuse the wording of these examples.'''
+
+BEATS = """"beats": 2-3 on-screen captions shown one after another (each 4-12 words): context first, then the
+         surprising detail. Put any real number or year from the facts in them.
+"""
 
 PROMPT = """You write the packaging and captions for a YouTube Shorts channel that posts {posts}. There is no voice-over: on-screen text tells the story.
 Channel voice: {voice}
@@ -131,9 +136,7 @@ Return JSON with:
 "options": 4 different packaging options, each {{"hook_line1": 2-5 words, "hook_line2": 2-5 words,
            "keyword": 1-2 words from the hook to colour, "title": 30-60 characters, sentence case}}
 "description": 1-3 short sentences in the channel voice, with one real detail from the facts
-"beats": 2-3 on-screen captions shown one after another (each 4-12 words): context first, then the
-         surprising detail. Put any real number or year from the facts in them.
-
+{beats}
 Copy names exactly as the facts write them ("V Kohli", not the full first name) and use only numbers
 that appear in the facts: no sums, differences or rounding of your own.
 Style rules: sound like a person, not an ad. Plain words. No hype words (epic, insane, ultimate,
@@ -206,8 +209,9 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
     feedback = ""
     for i in range(attempts):
         raw = llm.text(PROMPT.format(posts=CHARTS if item.source == "stats" else FOOTAGE,
+                                     beats="" if item.source == "stats" else BEATS,       # charts show none
                                      examples=CHART_EXAMPLES if item.source == "stats" else FOOTAGE_EXAMPLES, voice=voice, title=item.title, year=item.year or "unknown",
-                                     notes=item.text[:600] or "none",
+                                     notes=item.text[:900] or "none",
                                      what=judged.get("what_happens") or "not available",
                                      topic=topic_block(topic), feedback=feedback), as_json=True)
         if raw is None:                  # no model, or the call failed
@@ -217,7 +221,9 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
             log.info("copy draft %d was not valid JSON", i + 1)
             feedback = "Your last reply was not valid JSON. Return one JSON object only."
             continue
-        shared = {"description": data.get("description", ""), "beats": data.get("beats") or []}
+        shared = {"description": data.get("description", "")}
+        if item.source != "stats":
+            shared["beats"] = data.get("beats") or []
         options = data.get("options") or [{k: data.get(k, "") for k in ("hook_line1", "hook_line2", "keyword", "title")}]
         passing, problems_all = [], []
         for opt in options[:6]:
@@ -236,7 +242,7 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
             best = dict(passing[0][1])
             best["score"] = passing[0][0]
             best["alternates"] = [{"title": c["title"], "hook": f"{c['hook_line1']} / {c['hook_line2']}",
-                                   "score": sc} for sc, c in passing[1:]]
+                                   "keyword": c.get("keyword", ""), "score": sc} for sc, c in passing[1:]]
             best["source"] = f"llm (attempt {i + 1}, {len(passing)}/{len(options)} options passed)"
             return best
         feedback = ("Your last draft was rejected. Fix these problems:\n- " +

@@ -119,7 +119,7 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
 | Format | Example |
 |---|---|
 | Bar race | "Most IPL runs of all time": bars overtake each other season by season |
-| Ranking countdown | "Fastest fifties in IPL history" or "The biggest wins in the Premier League since 2010", #10 to #1 |
+| Ranking countdown | "Fastest fifties in IPL history" or "Longest Premier League unbeaten runs since 2010", counting down to #1 |
 | Duel | "Manchester City vs Liverpool: points since 2010" with racing lines and live counters |
 
 * **Data:** cricket from Cricsheet's IPL files; football from openfootball (Premier League, La Liga,
@@ -129,9 +129,11 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
 * **Left out on purpose:** Cricsheet's Tests, ODIs and T20Is start in late 2001 and
   [omit Afghanistan's matches](https://cricsheet.org/withheld-matches), so "all-time" lists from them would be
   wrong. A football league is skipped while any past season is missing results (Serie A, for now).
-* **How long it lasts:** about 22 charts, or 11 days at two a day. After that, new ones only come as new
+* **How long it lasts:** about 65 charts, or a month at two a day. After that, new ones only come as new
   matches are played.
-* **Trends:** when the IPL, Ashes, a World Cup or a league is trending on Wikipedia, its stories go first.
+* **Sharing:** cricket and football take turns, one Short each. When one runs out of charts, the other fills in.
+* **Trends:** when the IPL, Ashes, a World Cup or a league is trending on Wikipedia, its stories go first
+  when its sport's turn comes.
   An IPL trend never pulls Premier League stories.
 * **Honest numbers:** every number and name in the title, hook and description must appear in the
   computed facts, or the copy is rejected.
