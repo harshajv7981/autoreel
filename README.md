@@ -30,7 +30,7 @@ python run.py run --dry-run             # makes Shorts, uploads nothing
 python run.py review                    # lists them and writes data/review/index.html
 ```
 
-The first run makes four cricket and football stat Shorts, in about two minutes. Without Claude
+The first run makes four cricket and football stat Shorts, in about five minutes. Without Claude
 (or Ollama) the hook is just the chart's title, which is fine for a trial but dull to publish. The
 archive channels are slower: two of them took about 20 minutes and 1 GB, mostly film downloads.
 
@@ -137,8 +137,10 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
   An IPL trend never pulls Premier League stories.
 * **Honest numbers:** every number and name in the title, hook and description must appear in the
   computed facts, or the copy is rejected.
-* **Sound:** short synthesized ticks on each change and a low hit on the final reveal. No music, no voice.
-* **Speed:** about 6-12 seconds to render a 20-30 second Short. Long-form is switched off for this channel.
+* **Look:** a floodlit ground, a full-screen hook, shirts in club colours, lead-change callouts and a winner reveal with fireworks.
+  The confetti and fireworks come from [pixelfx](https://github.com/patch-gg/pixelfx) (MIT, notice in `autoreel/stats/fx/`).
+* **Sound:** a drum loop, whooshes, hits, a riser and a crowd, all synthesized in `sound.py`. No samples, no voice.
+* **Speed:** up to a minute to render a 20-30 second Short. Long-form is switched off for this channel.
 * **Freshness:** a story's id includes the latest season and match count, so new matches produce new videos.
   Cricket zips are re-downloaded at most once every 20 hours.
 
