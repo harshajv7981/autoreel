@@ -217,6 +217,7 @@ class Agent:
         if n_rank and self.db.usable_sources():         # footage already on disk: rankings first
             from . import ranking
             made += ranking.make(self, ch, n_rank)
+        stats = [s for s in ch.sources if s["type"] == "stats"]
         for spec in ch.sources:
             if made >= need:
                 break
@@ -225,7 +226,14 @@ class Agent:
                 continue
             if spec["type"] == "stats":
                 from .stats import maker
-                made += maker.make(self, ch, spec, need - made)
+                while stats and made < need:            # one each in turn, the sport made longest ago first
+                    recent = [m.get("tags", []) for m in variety.recent_meta(self.db, ch.name)]
+                    turn = max(stats, key=lambda s: next((i for i, tags in enumerate(recent)
+                                                          if f"{s['sport']} stats" in tags), len(recent)))
+                    if maker.make(self, ch, turn, 1):
+                        made += 1
+                    else:
+                        stats.remove(turn)              # no unused charts: the others fill the gap
                 continue
             for item in self._spec_items(spec):
                 if made >= need:

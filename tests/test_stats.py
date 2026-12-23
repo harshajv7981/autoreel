@@ -13,7 +13,7 @@ from autoreel.config import load_config
 from autoreel.db import DB
 from autoreel.ff import duration, probe
 from autoreel.sources.base import SourceItem
-from autoreel.stats import cricket, football, maker, ranking, render
+from autoreel.stats import StatStory, cricket, football, maker, ranking, render
 from autoreel.trends import Topic
 from tests.cricsheet_fixture import make_zip
 
@@ -217,6 +217,43 @@ def test_stats_channel_cycle(project, tmp_path, monkeypatch):
     for r in rows:
         a.db.set_clip(r["id"], status="approved")
     assert build_weekly(cfg, a.db, a.llm, cfg.channels[0], force=True) is None   # long-form off for stats
+
+
+def test_sports_share_each_batch(project, monkeypatch):
+    cfg_path = project / "config.yaml"
+    data = yaml.safe_load(cfg_path.read_text())
+    data["channels"] = [{"name": "stats", "enabled": True, "token": "./secrets/t.json", "longform": False,
+                         "voice": "plain", "clip_seconds": [15, 45], "buffer": 4, "tags": ["sports data"],
+                         "sources": [{"type": "stats", "sport": "cricket", "use_trends": False},
+                                     {"type": "stats", "sport": "football", "use_trends": False}]}]
+    cfg_path.write_text(yaml.safe_dump(data))
+    cfg = load_config(cfg_path)
+    charts = {"cricket": 6, "football": 3}
+    monkeypatch.setattr(maker, "gather", lambda cfg, spec: [
+        StatStory(id=f"{spec['sport']}:{i}", sport=spec["sport"], competition="x", kind="ranking", title=f"Chart {i}",
+                  subtitle="", unit="", keywords=["x"]) for i in range(charts[spec["sport"]])])
+    monkeypatch.setattr(render, "render", lambda st, copy, out, seed: out.touch())
+    monkeypatch.setattr("autoreel.ff.duration", lambda path: 20.0)
+    a = Agent(cfg, DB(cfg.paths.state_db))
+    monkeypatch.setattr(a.scenes, "roll", lambda *args: False)
+
+    def fill():
+        """Run once; the sports of the Shorts now waiting, oldest first."""
+        a.fill_channel(cfg.channels[0])
+        return [a.db.source_row(r["source_row"])["source_id"].split(":")[0] for r in a.db.clips("review")]
+
+    def post(n):
+        for r in a.db.clips("review")[:n]:
+            a.db.set_clip(r["id"], status="uploaded", publish_at="2020-01-01T00:00:00Z")
+
+    assert fill() == ["cricket", "football", "cricket", "football"]
+    top_ups = []
+    for _ in range(3):                                      # one posted, one made
+        post(1)
+        top_ups.append(fill()[-1])
+    assert top_ups == ["cricket", "football", "cricket"]    # that was the last football chart
+    post(4)
+    assert fill() == ["cricket", "cricket"]                 # cricket fills the gap until it runs out too
 
 
 def test_a_race_keeps_early_leaders_who_fade():
