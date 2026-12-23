@@ -182,6 +182,17 @@ def test_trend_priority_ipl_not_premier_league(tmp_path, monkeypatch):
     top = ranked[0]
     assert top[1].sport == "cricket" and top[2] is ipl
     assert all(m is None for _, s, m in ranked if s.sport == "football")
+    team = Topic("Australia national cricket team", "On this day in 1957", 2.0, kind="sport")
+    top = maker.prioritise(fb + ck, [team], seed=1)[0]
+    assert top[1].sport == "cricket" and top[2] is None           # goes first, but an IPL video doesn't link to it
+    nfl = Topic("Tommy DeVito (American football)", "#5 most-read", 2.0, kind="sport")
+    assert max(p for p, _, _ in maker.prioritise(fb + ck, [nfl], seed=1)) < 1
+
+
+def test_clubs_level_on_points_follow_the_league_rule():
+    games = [{"home": "A", "away": "B", "hg": 1, "ag": 0}, {"home": "B", "away": "C", "hg": 5, "ag": 0}]
+    assert football.standings(games, head_to_head=False) == ["B", "A", "C"]       # goal difference
+    assert football.standings(games, head_to_head=True) == ["A", "B", "C"]        # A beat B
 
 
 def test_stats_channel_cycle(project, tmp_path, monkeypatch):
@@ -206,3 +217,15 @@ def test_stats_channel_cycle(project, tmp_path, monkeypatch):
     for r in rows:
         a.db.set_clip(r["id"], status="approved")
     assert build_weekly(cfg, a.db, a.llm, cfg.channels[0], force=True) is None   # long-form off for stats
+
+
+def test_a_race_keeps_early_leaders_who_fade():
+    db = sqlite3.connect(":memory:")
+    db.executescript(cricket.SCHEMA)
+    for season, names in (("2008", ["Early"]), ("2009", [f"late{i}" for i in range(14)])):
+        db.execute("INSERT INTO matches(id, comp, season) VALUES (?, 'ipl', ?)", (season, season))
+        db.executemany("INSERT INTO balls(match_id, inning, seq, batter, bowler, runs_bat, runs_total, wide, noball, six, "
+                       "four) VALUES (?, 1, ?, ?, 'Z', ?, 0, 0, 0, 0, 0)",
+                       [(season, i, n, 1 if n == "Early" else 50) for i, n in enumerate(names)])
+    race = next(s for s in cricket.stories("ipl", db) if ":runs_race:" in s.id)
+    assert race.series["Early"] == [1, 1] and "Early" not in race.facts

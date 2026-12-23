@@ -242,7 +242,7 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
             best = dict(passing[0][1])
             best["score"] = passing[0][0]
             best["alternates"] = [{"title": c["title"], "hook": f"{c['hook_line1']} / {c['hook_line2']}",
-                                   "score": sc} for sc, c in passing[1:]]
+                                   "keyword": c.get("keyword", ""), "score": sc} for sc, c in passing[1:]]
             best["source"] = f"llm (attempt {i + 1}, {len(passing)}/{len(options)} options passed)"
             return best
         feedback = ("Your last draft was rejected. Fix these problems:\n- " +

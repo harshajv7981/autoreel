@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .. import log
-from . import StatStory, fmt, numbered, ranking
+from . import StatStory, fmt, numbered, ranking, top_ten
 
 ZIPS = {"ipl": "ipl_json.zip", "tests": "tests_json.zip", "odis": "odis_json.zip", "t20is": "t20s_json.zip",
         "bbl": "bbl_json.zip", "psl": "psl_json.zip", "wpl": "wpl_json.zip"}
@@ -143,7 +143,7 @@ def stories(comp: str, db: sqlite3.Connection, min_balls_economy: int = 300) -> 
                 run += by.get(s, 0)
                 vals.append(run)
             cum[name] = vals
-        top = sorted(cum, key=lambda k: cum[k][-1], reverse=True)[:12]
+        top = sorted(cum, key=lambda k: cum[k][-1], reverse=True)      # all of them: early leaders fade
         if not top:
             return
         final = [(k, cum[k][-1]) for k in top]
@@ -164,7 +164,7 @@ def stories(comp: str, db: sqlite3.Connection, min_balls_economy: int = 300) -> 
          "wins", f"Most {label} wins by a team", "Matches won, not counting super overs", "team_wins")
 
     # most sixes (ranking)
-    six = _q(db, f"SELECT b.batter, COUNT(*) {join} AND b.six=1 GROUP BY 1 ORDER BY 2 DESC LIMIT 10", (comp,))
+    six = top_ten(_q(db, f"SELECT b.batter, COUNT(*) {join} AND b.six=1 GROUP BY 1", (comp,)))
     if six:
         out.append(StatStory(
             id=f"ck:{comp}:sixes:{tag}", kind="ranking", title=f"Most sixes in {label} history",
@@ -173,8 +173,8 @@ def stories(comp: str, db: sqlite3.Connection, min_balls_economy: int = 300) -> 
             summary=f"The {label}'s biggest six-hitters", **base))
 
     # highest individual scores
-    hs = _q(db, f"SELECT b.batter, SUM(b.runs_bat) r, b.opp, m.season, SUM(CASE WHEN b.wide=0 THEN 1 ELSE 0 END) "
-                f"{join} GROUP BY b.match_id, b.inning, b.batter ORDER BY r DESC LIMIT 10", (comp,))
+    hs = top_ten(_q(db, f"SELECT b.batter, SUM(b.runs_bat), b.opp, m.season, SUM(CASE WHEN b.wide=0 THEN 1 ELSE 0 END) "
+                        f"{join} GROUP BY b.match_id, b.inning, b.batter", (comp,)))
     if hs:
         out.append(StatStory(
             id=f"ck:{comp}:top_scores:{tag}", kind="ranking", title=f"Highest individual scores in {label} history",
@@ -203,8 +203,8 @@ def stories(comp: str, db: sqlite3.Connection, min_balls_economy: int = 300) -> 
             if runs >= target:
                 fastest.append((bat, balls, f"vs {opp}, {season}"))
                 done = True
-        fastest = sorted(fastest, key=lambda r: r[1])[:10]
-        if len(fastest) >= 5:
+        fastest = top_ten(fastest, low=True)
+        if fastest:
             out.append(StatStory(
                 id=f"ck:{comp}:{sid}:{tag}", kind="ranking", title=f"Fastest {word} in {label} history",
                 subtitle=f"Balls taken to reach {target}", unit="balls", ranking=fastest,

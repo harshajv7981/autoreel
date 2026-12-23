@@ -38,7 +38,11 @@ def fresh_title(copy: dict, recent_titles: list[str], limit: float = 0.5) -> tup
         return copy, None
     for alt in copy.get("alternates") or []:
         if alt.get("title") and not close(alt["title"]):
-            return {**copy, "title": alt["title"]}, f"title swapped: {copy['title']!r} was close to a recent upload"
+            new = {**copy, "title": alt["title"]}
+            if alt.get("hook"):                            # the on-screen hook was written for its own title
+                new["hook_line1"], new["hook_line2"] = alt["hook"].split(" / ", 1)
+                new["keyword"] = alt.get("keyword", "")
+            return new, f"title swapped: {copy['title']!r} was close to a recent upload"
     return copy, f"title {copy['title']!r} is close to a recent upload"
 
 

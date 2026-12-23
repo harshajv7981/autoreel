@@ -131,6 +131,10 @@ def test_variety_checks():
                            {"title": "Third round, one punch, lights out", "hook": "", "score": 1}]}
     new, note = variety.fresh_title(copy, ["The 1935 knockout nobody saw coming!", "Something else"])
     assert new["title"] == "Third round, one punch, lights out" and "swapped" in note
+    alt = {"title": "Sai Sudharsan leads", "hook": "48.37 average / tops the list", "keyword": "48.37"}
+    new, _ = variety.fresh_title({"title": "V Kohli sits fifth", "hook_line1": "9,336 runs", "hook_line2": "only fifth",
+                                  "alternates": [alt]}, ["V Kohli sits fifth"])
+    assert (new["hook_line1"], new["hook_line2"], new["keyword"]) == ("48.37 average", "tops the list", "48.37")
     same, note = variety.fresh_title(copy, ["A rocket launch in 1969"])
     assert same is copy and note is None
     layouts = ["a", "b", "c", "a", "b"]
