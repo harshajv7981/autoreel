@@ -83,6 +83,22 @@ place of DINOv2 throughout.
    not ECE. It was picked after seeing these photos, so it needs checking on new ones.
    `matcher.py` still follows the blueprint.
 
+## Does the side-by-side check hold up?
+
+The same one-off check on 10 catalog splits (706 questions), all with text:
+
+| Who picks | Check | Product always in the catalog: named, right | ECE | Missing half the time: named, right | ECE |
+| --- | --- | --- | --- | --- | --- |
+| DINOv2 (the blueprint's order) | no | 11%, 87.3% | 0.158 | 5 named, 0 right | 0.145 |
+| DINOv2 | yes | 15%, 94.3% | 0.141 | 10 named, 6 right | 0.145 |
+| SigLIP2 | no | 32%, 97.8% | 0.117 | 9 named, 2 right | 0.168 |
+| **SigLIP2** | **yes** | **35%, 99.2%** | 0.108 | 11 named, 7 right | 0.166 |
+
+It helps everywhere on precision, but not enough where it matters: with products missing, the matcher
+still names about 1% of questions and is wrong on about 4 in 10 of those. Over the 822 pairs compared, the vision
+model said "same product" for 312 of 373 that were and for 177 of 449 that weren't, so its yes
+is weak evidence between look-alikes.
+
 ## Limits
 
 - Small: 68 questions, and only microphones, webcams, keyboards, mice, headsets and controllers.
