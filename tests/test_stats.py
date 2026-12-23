@@ -13,7 +13,7 @@ from autoreel.config import load_config
 from autoreel.db import DB
 from autoreel.ff import duration, probe
 from autoreel.sources.base import SourceItem
-from autoreel.stats import StatStory, cricket, football, maker, ranking, render
+from autoreel.stats import StatStory, cricket, football, maker, ranking, render, shows
 from autoreel.trends import Topic
 from tests.cricsheet_fixture import make_zip
 
@@ -153,6 +153,11 @@ def test_stat_copy_without_a_model_names_the_chart():
                       download_url="", licence="", credit="", text="", meta={})
     copy = copywriter.template_copy(item, random.Random(1))
     assert copy["title"] == item.title and f"{copy['hook_line1']} {copy['hook_line2']}" == item.title
+
+
+def test_places_share_ties_but_split_bowling_figures():
+    assert shows.places([("a", 13, ""), ("b", 13, ""), ("c", 14, "")]) == ["=1", "=1", "3"]
+    assert shows.places([("a 6/12", 6, ""), ("b 6/14", 6, ""), ("c 5/5", 5, ""), ("d 5/5", 5, "")]) == ["1", "2", "=3", "=3"]
 
 
 def test_render_all_formats(tmp_path):
