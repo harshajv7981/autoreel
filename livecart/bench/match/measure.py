@@ -48,7 +48,7 @@ def ece(p: np.ndarray, correct: np.ndarray, bins: int = 10) -> float:
     return float(sum(abs(p[at == b].mean() - correct[at == b].mean()) * (at == b).mean() for b in np.unique(at)))
 
 
-def ask(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, list[str]] | None = None,
+def ask(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None = None,
         names: dict[str, list[str]] | None = None, seed: str = "") -> tuple[np.ndarray, list, list[bool]]:
     """Every question put to the matcher: which photos were the catalog, the answers as (photo, was its
     product in the catalog, best candidate, the two files to compare), and that flag where there was no candidate."""
@@ -56,12 +56,12 @@ def ask(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, list[s
     cls = np.array([p["class"] for p in photos])
     in_cat = split(photos, seed)
     of = np.flatnonzero(in_cat)
-    cat = Catalog(sku[in_cat], cls[in_cat], s[in_cat], d[in_cat], names or {})
+    cat = Catalog(sku[in_cat], cls[in_cat], v[in_cat], names or {})
     rows, silent = [], []
     for i in np.flatnonzero(~in_cat):
         for known in (True, False):
             lines = text.get(photos[i]["file"], []) if text else []
-            best = rank(cat, cls[i], s[i], d[i], without=None if known else sku[i], text=lines)
+            best = rank(cat, cls[i], v[i], without=None if known else sku[i], text=lines)
             if best is None:
                 silent.append(known)
             else:
@@ -69,11 +69,11 @@ def ask(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, list[s
     return in_cat, rows, silent
 
 
-def measure(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, list[str]] | None = None,
+def measure(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None = None,
             names: dict[str, list[str]] | None = None, same: dict[str, float] | None = None, seed: str = "") -> dict:
     sku = np.array([p["sku_id"] for p in photos])
     cls = np.array([p["class"] for p in photos])
-    in_cat, rows, silent = ask(photos, s, d, text, names, seed)
+    in_cat, rows, silent = ask(photos, v, text, names, seed)
     if same:
         for r in rows:
             r[2].same = same[r[3]]
@@ -86,7 +86,7 @@ def measure(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, li
     for f in np.unique(fold):
         p[fold == f] = Calibrator(feats[fold != f], correct[fold != f]).p(feats[fold == f])
     asked = int(known.sum()) + sum(silent)
-    yes = accept(p, feats[:, 2])
+    yes = accept(p, feats[:, 1])
 
     def pairs(which) -> dict[str, int]:
         """Real product -> the one it was taken for, most common first."""
@@ -103,7 +103,7 @@ def measure(photos: list[dict], s: np.ndarray, d: np.ndarray, text: dict[str, li
         "precision": float(correct[yes].mean()) if yes.any() else None,
         "coverage": float((yes & known).sum() / asked),
         "ece": ece(p, correct),
-        "by_tau": {str(t): [int((a := accept(p, feats[:, 2], t)).sum()), int((a & ~correct).sum())]
+        "by_tau": {str(t): [int((a := accept(p, feats[:, 1], t)).sum()), int((a & ~correct).sum())]
                    for t in (0.5, 0.8, 0.9, 0.95, 0.98)},
         "wrong_top1": pairs(known & ~correct),
         "wrong_named": pairs(yes & known & ~correct),
@@ -118,7 +118,7 @@ def main(folder: Path) -> None:
             raise SystemExit("vectors.npz doesn't match photos.jsonl: run embed.py again")
         text, same = (json.loads(p.read_text()) if (p := folder / name).exists() else None
                       for name in ("text.json", "same.json"))
-        r = measure(photos, f["s"], f["d"], text, json.loads(NAMES.read_text()), same)
+        r = measure(photos, f["v"], text, json.loads(NAMES.read_text()), same)
     (folder / "report.json").write_text(json.dumps(r, indent=1) + "\n")
     print(json.dumps(r, indent=1))
     print(f"gates: precision >= 0.95 and coverage >= 0.30 at tau {TAU}, margin {MIN_MARGIN}; ECE <= 0.03")
