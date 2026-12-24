@@ -44,18 +44,21 @@ the catalog, and with it taken out, when the only right answer is "no match".
 ## Result
 
 All 352 photos in one catalog, over 10 catalog splits (1,123 questions; the same photo is counted in
-several). With text, before the side-by-side check:
+several). With text and the side-by-side check:
 
 | | Target | Every product in the catalog | Product missing half the time |
 | --- | --- | --- | --- |
-| Precision when it names a product | 0.95 or more | **0.998** (399 of 400) | 1.00, but only 15 named |
-| Coverage | 0.30 or more | **0.355** | **0.013** |
-| ECE (how far off its stated chances are) | 0.03 or less | **0.050** | **0.083** |
+| Precision when it names a product | 0.95 or more | **0.998** (421 of 422) | **0.976** (41 of 42) |
+| Coverage | 0.30 or more | **0.375** | **0.036** |
+| ECE (how far off its stated chances are) | 0.03 or less | **0.054** | **0.089** |
+
+Without the check it named 400 (1 wrong, ECE 0.050) and 15 (none wrong, ECE 0.083). So the check lets it name a few more
+products, but doesn't make its stated chances any better.
 
 Its first guess is right 87.6% of the time (DINOv2's: 77.3%). So with a complete catalog it meets
-precision and coverage but not ECE. When products can be missing it almost never names anything: a missing product's
-look-alike scores as high as a true match. On the default split it named one product in 214 questions, wrongly
-(one Apple keyboard for the other). The most common wrong first guesses are AirPods for AirPods Pro,
+precision and coverage but not ECE. When products can be missing it rarely names anything: a missing product's
+look-alike scores as high as a true match. On the default split it named 10 products in 214 questions, one
+wrongly (AirPods for AirPods Pro, which was missing). The most common wrong first guesses are AirPods for AirPods Pro,
 DualShock 2 for DualShock 3, and the two Apple keyboards for each other.
 
 ## SigLIP2 or DINOv2, on photos neither was chosen on
@@ -78,6 +81,55 @@ if its first guess is right more often over 10 splits together and in at least 8
   splits that did work, SigLIP2 named 69 with 1 wrong, and DINOv2 160 with none wrong.
 - The new products look less alike than the first ones, so these figures are higher than a real shop's would be.
   With that confidence learned on the first photos and products missing half the time, neither names anything.
+
+### The side-by-side check on the new photos
+
+SigLIP2 with text, on the same 10 splits:
+
+| | Check off | Check on |
+| --- | --- | --- |
+| Product missing half the time: named, wrong | 111, 3 | 143, 1 |
+| Coverage | 0.258 | **0.340** |
+| ECE | 0.112 | 0.086 |
+| Every product in the catalog, confidence learned on the first 208 photos: named, wrong | 215, 0 | 251, 2 |
+
+On these easier photos it meets precision and coverage even with products missing, but not ECE, and
+not in the full catalog above. Over all 1,484 pairs compared, the vision model said "same product" for 530 of 616 that
+were and for 292 of 868 that weren't (68 of 276 on the new photos, 177 of 449 on the first ones).
+
+## Products missing from the catalog
+
+### How often they are missing decides the result
+
+"Half the time" was a guess, and a harsh one. The current matcher, with text and the check, on all 352 photos and
+10 splits, with confidence learned at each rate:
+
+| Questions whose product is missing | Named, wrong | Precision | Coverage | ECE |
+| --- | --- | --- | --- | --- |
+| None | 422, 1 | 0.998 | 0.375 | 0.054 |
+| 5% | 386, 7 | 0.982 | 0.338 | 0.067 |
+| 10% | 339, 9 | 0.973 | 0.294 | 0.060 |
+| 20% | 273, 13 | 0.952 | 0.231 | 0.079 |
+| 30% | 181, 15 | 0.917 | 0.148 | 0.083 |
+| 50% | 42, 1 | 0.976 | 0.036 | 0.089 |
+
+So precision and coverage are met up to about 5% missing. ECE isn't met at any rate. The real rate on a stream isn't known.
+
+### Tried and not built: more signals
+
+Rules were written first: choose on the first 208 photos, then test once on the 144 newer ones, products missing half the time.
+
+- **More from the picture vectors** (closeness to the product's own spread, to its nearest neighbour, and a
+  comparison learned to ignore differences between photos of one product): no real gain. The learned one looked good (AUC 0.83 against
+  0.68) only while it was trained on the look-alikes and not on the true product. With both left out it fell to 0.65.
+- **The vision model names the product** from the photo alone. It got 129 of the first 208 photos right and 72 of the
+  144 newer ones. The best of 12 ways to use the names helped on the first photos and **failed on the newer ones**:
+
+| Now, then with the names | AUC, right against wrong | Named, wrong | Coverage | ECE |
+| --- | --- | --- | --- | --- |
+| First 208 (chosen here) | 0.68, 0.78 | 11, 4 then 19, 4 | 0.010, 0.021 | 0.164, 0.121 |
+| **144 newer (the test)** | 0.95, **0.91** | 136, 1 then 82, 1 | 0.323, **0.193** | 0.085, **0.095** |
+| All 352 | 0.82, 0.84 | 42, 1 then 23, 0 | 0.036, 0.020 | 0.089, 0.068 |
 
 ## The first 208 photos: DINOv2 picking
 
