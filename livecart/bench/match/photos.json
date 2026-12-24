@@ -1,0 +1,294 @@
+{
+ "controller": {
+  "lbl_sku_playstation_controller": [
+   "PS Controller.jpg",
+   "PSX-Original-Controller.jpg"
+  ],
+  "lbl_sku_dualshock": [
+   "DualShock face 20100101.jpg",
+   "DualShock face 20140303.jpg",
+   "DualShock.jpg",
+   "DualShock.png",
+   "PS DualShock clearblue.jpg"
+  ],
+  "lbl_sku_dualshock_2": [
+   "DualShock 2 two-point perspective view.jpg",
+   "DualShock 2.jpg",
+   "DualShock II.jpg",
+   "DualShock2.jpg",
+   "DualShock2.png",
+   "Game controller PlayStation 2.jpg"
+  ],
+  "lbl_sku_dualshock_3": [
+   "Controller (42463892911).jpg",
+   "DualShock 3 (8092015935).jpg",
+   "DualShock 3 - Red & Black.jpg",
+   "DualShock 3 20091227.jpg",
+   "DualShock 3 Lights and Text.jpg",
+   "DualShock 3 at Tokyo Game Show 20070920.jpg",
+   "DualShock 3.jpg",
+   "DualShock3-in-Hand.jpg",
+   "DualShock3.png",
+   "DualShock3WhiteFromFront.jpg"
+  ],
+  "lbl_sku_dualshock_4": [
+   "Control (49858324222).jpg",
+   "Controller (Unsplash).jpg",
+   "DualShock 4 2013-12-13 23-57.jpg",
+   "DualShock 4 Side Profile.jpg",
+   "DualShock 4.jpg",
+   "Dualshock 4 controller.jpg",
+   "Dualshock 4.1.jpg",
+   "Dualshock PS4.jpg",
+   "Dualshock4.jpg",
+   "E3 - 2013 (9030635196).jpg"
+  ],
+  "lbl_sku_dualsense": [
+   "DualSense Controller Chroma Pearl.jpg",
+   "DualSense Wireless Controller Cobalt Blue.jpg",
+   "InclusiveGameLab PS5-Controller CC-BY-SA 01.jpg",
+   "KontrolerDualSense.jpg"
+  ],
+  "lbl_sku_xbox_360_controller": [
+   "2018-08-20 EMMA Mainz-1937.jpg",
+   "Electronics keep soldiers safe distance from IEDs (110801-A-GX923-005).jpg",
+   "Kabelcontroller.JPG"
+  ],
+  "lbl_sku_nintendo_switch_pro_controller": [
+   "Nintendo Switch Pro Controller Smash Bros (cropped).jpg",
+   "Nintendo Switch Pro Controller Zelda.jpg",
+   "Nintendo-Switch-Pro-Controller-BR-2.jpg",
+   "Nintendo-Switch-Pro-Controller-BR.jpg",
+   "Nintendo-Switch-Pro-Controller-FL-2.jpg",
+   "Nintendo-Switch-Pro-Controller-FL.jpg",
+   "Nintendo.Swtich.Pro.Controller.Black.jpg",
+   "Switch Pro Controller XB2 Edition (28076139759).jpg"
+  ],
+  "lbl_sku_wii_remote": [
+   "Dsc6965121320 00RAW crop corr 03.png",
+   "Nintendo Wii (148381238).jpg",
+   "Nintento Wii Wirelesscontroller - IMGP1269.JPG",
+   "Nintento Wii-Wirelesscontroller - IMGP1267.JPG"
+  ],
+  "lbl_sku_wii_classic_controller": [
+   "Calonnec classic.JPG",
+   "Wii Classic Controller.jpg",
+   "Wii classic controller2.jpg",
+   "Wii-Classic-Controller-White.jpg"
+  ],
+  "lbl_sku_wii_u_gamepad": [
+   "Nintendo Wii U GamePad.jpg",
+   "Nintendo Wii U Xenoblade Chronicles X Limited Edition Premium Pack 32GB (black) - gamepad front view.jpg",
+   "Nintendo Wii U Xenoblade Chronicles X Limited Edition Premium Pack 32GB (black) - gamepad rear view.jpg",
+   "Nintendo Wii U Xenoblade Chronicles X Limited Edition Premium Pack 32GB (black) - gamepad top view.jpg"
+  ],
+  "lbl_sku_google_stadia_controller": [
+   "Google Stadia Controller.jpg",
+   "Stadia Controller (52656461662).jpg",
+   "Stadia Controller (52656461747).jpg",
+   "Stadia Controller (52656461792).jpg"
+  ]
+ },
+ "gaming_mouse": {
+  "lbl_sku_magic_mouse": [
+   "Apple Magic Mouse (8350133438).jpg",
+   "Apple Magic Mouse 2nd generation charging (54106045521).jpg",
+   "Apple Magic Mouse by Trisorn Triboon.jpg",
+   "Apple Magic Mouse.jpg",
+   "Apple Magic mouse back.jpg",
+   "Apple magic mouse.jpg",
+   "Apple mousepad.jpeg",
+   "AppleMagicMouse.jpg",
+   "Bad design - Apple Magic Mouse 2, unusable when charging 2.jpg"
+  ],
+  "lbl_sku_apple_pro_mouse": [
+   "Apple Mouse.jpg",
+   "Apple Optical One Button Wired Mouse (49657593038).jpg",
+   "Apple Optical One Button Wired Mouse (49658133266).jpg",
+   "Apple Optical One Button Wired Mouse (49658134071).jpg",
+   "Apple Optical One Button Wired Mouse (49658407832).jpg",
+   "Apple Pro mouse.jpg",
+   "Apple mouse JRP.jpg",
+   "Apple mouse Pro black.jpg",
+   "Apple mouse Pro.jpg",
+   "Apple-pro-mouse1.jpg"
+  ],
+  "lbl_sku_apple_usb_mouse": [
+   "Apple Mouse (100041587).jpg",
+   "Apple USB Mouse.JPG",
+   "Apple iMac USB mouse.jpg"
+  ],
+  "lbl_sku_apple_desktop_bus_mouse": [
+   "Apple Desktop Bus Mouse (old).jpg",
+   "Apple Desktop Bus Mouse -- bottom.jpg",
+   "Apple Desktop Bus Mouse -- side.jpg",
+   "Apple Mouse from the 80s - Underview.JPG",
+   "Apple desktop mouse.jpg"
+  ],
+  "lbl_sku_razer_naga": [
+   "Razer Naga 2014 MMO Gaming Mouse (14714867599).jpg",
+   "Razer Naga Chroma 1 2017-01-01.jpg",
+   "Razer Naga Classic.jpg",
+   "Razer Naga Epic Chroma top view.png",
+   "Razer Naga Hex Green closeup.jpg"
+  ],
+  "lbl_sku_logitech_g5": [
+   "Logitech G5 - Mouse.jpg",
+   "Logitech G5 mouse.png",
+   "Logitech G5.png",
+   "Logitech-G5-2007.jpg",
+   "Logitech-G5-Mouse-Rust.jpg"
+  ],
+  "lbl_sku_logitech_mx_revolution": [
+   "Logitech MX Revolution (Side).jpg",
+   "Logitech MX Revolution (front).jpg",
+   "Logitech MX Revolution 10MP.JPG",
+   "Logitech MX Revolution a.png",
+   "Logitech MX Revolution perspective.jpg",
+   "Logitech MX Revolution.JPG",
+   "Logitech MX Revolution.jpg",
+   "Logitech MX revolution - IMG 3621.jpg",
+   "Logitech mx revolution (3485150799).jpg",
+   "MX Revolution (1501386997).jpg",
+   "MX Revolution Mouse.jpg"
+  ],
+  "lbl_sku_microsoft_arc_mouse": [
+   "Arc Backside (3149514865).jpg",
+   "Arc From back (3149513293).jpg",
+   "Arc From front (3150344564).jpg",
+   "Arc Left (3149514007).jpg"
+  ],
+  "lbl_sku_razer_deathadder": [
+   "Hand salsa.JPG",
+   "RAZER DEATHADDER.jpg",
+   "Razer DeathAdder V2 Pro Wireless on a mousepad.jpg",
+   "Razer DeathAdder.jpg",
+   "Razer Deathadder Chroma 1 2017-01-01.jpg",
+   "Razer Deathadder.JPG",
+   "Razer Kabuto 01 (17640755598).jpg",
+   "Razer Kabuto 02 (17208196193).jpg"
+  ]
+ },
+ "headset": {
+  "lbl_sku_airpods": [
+   "AirPods (2).jpg",
+   "AirPods 3.jpg",
+   "AirPods.jpg",
+   "Airpods 4.jpg",
+   "Airpods2.jpg"
+  ],
+  "lbl_sku_airpods_pro": [
+   "2025-10-24 AirPods Pro 2 dunkelblau.jpg",
+   "2025-10-24 AirPods Pro 3 im Case.jpg",
+   "AirPod pro.jpg",
+   "AirPods Pro (2nd generation).jpg",
+   "AirPods Pro 1.jpg",
+   "AirPods Pro 2.jpg",
+   "AirPods Pro 3 with case.jpg",
+   "AirPods Pro case.jpg",
+   "AirPods Pro.jpg",
+   "Airpods Modell Pro 3.jpg",
+   "Airpods Pro in a Case.jpg"
+  ],
+  "lbl_sku_airpods_max": [
+   "AirPods Max (51817515866).jpg",
+   "AirPods Max 2 Midnight model.jpg",
+   "AirPods Max black.jpg",
+   "Airpods Max - 1.jpg",
+   "Airpods Max - 2.jpg",
+   "Airpods Max Distressed.png",
+   "Airpods Max at Fairview Mall Apple Store, June 16 2025.jpg",
+   "Apple AirPods Max 2.jpg"
+  ],
+  "lbl_sku_earpods": [
+   "Always Tangled When the Skype Rings (15880085161).jpg",
+   "Apple EarPods (4930).jpg",
+   "Apple earpods iphone 6 2.jpg",
+   "Apple earpods iphone 6 3.jpg",
+   "Apple earpods iphone 6 4.jpg",
+   "Appleearpodss.JPG",
+   "Codame DJ headphone redik loudness ipad selekta dorkbot temporary music party dimension7 lastdays (photo by j bizzie).jpg"
+  ],
+  "lbl_sku_sony_mdr_7506": [
+   "Sony MDR-7506 20100706.jpg",
+   "Sony MDR-7506 7615.jpg",
+   "Sony MDR-7506 Stowed 7617.jpg",
+   "Sony MDR-7506 headphones.jpg"
+  ]
+ },
+ "microphone": {
+  "lbl_sku_shure_sm57": [
+   "Dynamic microphone.jpg",
+   "Epiphone E 60 miked with Shure SM-57, Recording Fischer, Compound Recordings, January 2008.jpg",
+   "Shure SM57 -- 2023 -- 0020.jpg"
+  ],
+  "lbl_sku_akg_c414": [
+   "AKG C414 B-XL II 20150412 DSC 0320.JPG",
+   "AKG C414 B-XL II. The ol' tried and true. Though I wouldn't recommend it for fiddle. (by Joseph Brent).jpg",
+   "AKG C414B-ULS.jpg",
+   "AKG-C414-back.jpg",
+   "AKG-C414-front.jpg"
+  ],
+  "lbl_sku_neumann_u87": [
+   "Neumann U87 Condenser Microphone - Studio A, In Your Ear Studios.jpg",
+   "Neumann U87 Condenser Microphone on the piano - Studio A, In Your Ear Studios (cropped).jpg"
+  ]
+ },
+ "mechanical_keyboard": {
+  "lbl_sku_apple_magic_keyboard": [
+   "Apple Keyboard with Arabic Letters.jpg",
+   "Apple Magic Keyboard - UK.jpg",
+   "Apple Magic Keyboard - US.jpg",
+   "Apple Magic Keyboard 2021.jpg",
+   "Apple Magic Keyboard Profile.jpg",
+   "Apple Magic Keyboard charging - 2.jpg",
+   "Apple Magic Keyboard with Numeric Keypad Traditional Chinese (Zhuyin & Cangjie).jpg"
+  ],
+  "lbl_sku_apple_wireless_keyboard": [
+   "2010 Apple Wireless Keyboard arranged in Dvorak Layout.png",
+   "Apple Keyboard German.jpeg",
+   "Apple Korean Wireless Keyboard.jpg",
+   "Apple Wireless Bluetooth Tastatur.jpg",
+   "Apple Wireless Keyboard (16372249995).jpg",
+   "Apple Wireless Keyboard (3195998571).jpg",
+   "Apple Wireless Keyboard (German QWERTZ layout) 2012.jpg",
+   "Apple keyboard -.jpg",
+   "Apple keyboard.jpg",
+   "Apple wireless keyboard.jpg",
+   "Apple wireless thin keyboard-2007-09-28.jpg",
+   "Apple-Wireless-Keyboard-German.png"
+  ],
+  "lbl_sku_cherry_g80_3000": [
+   "Cherry G80-3000LQCDE-2.jpg",
+   "Cherry-g80-3000 (13027011375).jpg",
+   "Cherry-g80-3000 (13027014545).jpg"
+  ],
+  "lbl_sku_logitech_g15": [
+   "Logitech G15 Keyboard.jpg",
+   "Logitech Gaming-Keyboard G15.jpg"
+  ]
+ },
+ "webcam": {
+  "lbl_sku_isight": [
+   "Apple iSight FireWire Camera.jpg",
+   "Apple iSight Webcam.jpg",
+   "Apple iSight camera side view.agr.jpg",
+   "Apple iSight webcam 1.jpg",
+   "Apple iSight webcam 2.jpg",
+   "Apple iSight webcam 3.jpg",
+   "Apple iSight webcam facing the front.jpg",
+   "Apple iSight webcam.JPG",
+   "ISight-mounted-on-PowerBook.jpg"
+  ],
+  "lbl_sku_eyetoy": [
+   "Eye Toy.jpg",
+   "EyeToy camera 1.jpg",
+   "EyeToy camera 2.jpg",
+   "PS2-Eyetoy.jpg"
+  ],
+  "lbl_sku_playstation_eye": [
+   "Playstation Eye.JPG",
+   "Sony-PlayStation-3-Eye.jpg"
+  ]
+ }
+}

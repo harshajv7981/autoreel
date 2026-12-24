@@ -1,0 +1,6 @@
+# Product matching on photos (livecart/bench/match/embed.py). Not needed for the rest of
+# the bench, and not installed in CI.
+-r requirements-dev.txt
+pillow>=11
+torch>=2.6
+transformers>=4.50

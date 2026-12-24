@@ -1,0 +1,119 @@
+# P2: naming the exact product (first measurements)
+
+P2 of the [blueprint](live-commerce-agent-blueprint.md) must name the exact product in a crop
+or say nothing. In so far: comparing pictures, reading printed text and
+a side-by-side check by a vision model, on a small catalog of real photos.
+**It does not pass the P2 gate yet.**
+
+## What's built
+
+`livecart/bench/match/`:
+
+| File | Does |
+| --- | --- |
+| `photos.json`, `photos.py` | The 208 photos of 36 products, by name, and the downloader (Wikimedia Commons) |
+| `embed.py` | SigLIP2 and DINOv2 vectors for each photo |
+| `ocr.swift` | Reads the text on each photo with the Mac's built-in reader (offline, Mac only) |
+| `names.json`, `text.py` | Each product's brand and model name, and whether one was read |
+| `verify.py` | Asks a vision model if a photo and its best match are the same product (Qwen 3.5 9B in Ollama, local) |
+| `matcher.py` | Finds the closest products, scores the chance of being right, names one or says nothing |
+| `measure.py` | The measurement below, written to `report.json` |
+
+```
+python -m pip install -r livecart/requirements-match.txt
+python -m livecart.bench.match.photos  OUTSIDE_THE_REPO/photos
+python -m livecart.bench.match.embed   OUTSIDE_THE_REPO/photos
+swift livecart/bench/match/ocr.swift   OUTSIDE_THE_REPO/photos
+ollama serve   # in another terminal, with qwen3.5:9b pulled
+python -m livecart.bench.match.verify  OUTSIDE_THE_REPO/photos
+python -m livecart.bench.match.measure OUTSIDE_THE_REPO/photos
+```
+
+The matcher follows blueprint 3.5 and 3.6: SigLIP2 finds candidates, DINO picks between them,
+and a product is named only at P(correct) 0.95 or more and a margin of 0.04 over the next one.
+Text comes first: a model name read on the item settles which product it is, and a brand rules
+out other brands. One misread letter in five is forgiven, a wrong digit never is. The vision
+model's yes or no on the best candidate then counts towards P(correct).
+
+## How it was measured
+
+Each product's photographers are split, some into the catalog and the rest as questions, so
+an answer never comes from the same shoot. Every question is asked twice: with its product in
+the catalog, and with it taken out, when the only right answer is "no match".
+
+## Result
+
+| | Target | Pictures only | With text | With text and the check |
+| --- | --- | --- | --- | --- |
+| Precision when it names a product | 0.95 or more | none named | none named | none named |
+| Coverage | 0.30 or more | **0.00** | **0.00** | **0.00** |
+| ECE (how far off its stated chances are) | 0.03 or less | **0.084** | **0.105** | **0.081** |
+| Right product ranked first (no gate) | - | 53 of 68 (78%) | 55 of 68 (81%) | 55 of 68 (the check can refuse, not re-pick) |
+
+The vision model said "same product" for 48 of 55 pairs that were and for 23 of 68 that weren't.
+It still confuses the first three DualShocks, AirPods with AirPods Pro, and the two Apple keyboards.
+
+With text, by class: mice 23 of 25, headsets 11 of 12, keyboards 9 of 11, webcams 4 of 4,
+controllers 8 of 16. Most misses are close relatives: DualShock 2, 3 and 4 for each other,
+AirPods for AirPods Pro, and the two Apple keyboards for each other.
+
+## Why, from 20 different catalog splits
+
+Measured before the side-by-side check was added. One-off checks on the same photos, calling `measure()` with 20 seeds. Counts are summed over
+the splits (1,392 questions), so the same photo is counted several times. "SigLIP2" uses it in
+place of DINOv2 throughout.
+
+| Who picks | Text | Ranked first | Product always in the catalog: named, right | ECE | Missing half the time: named, right |
+| --- | --- | --- | --- | --- | --- |
+| DINOv2 (the blueprint's order) | no | 73.5% | 9%, 85.8% | 0.130 | 3 named, 0 right |
+| DINOv2 | yes | 75.5% | 12%, 86.1% | 0.160 | 6 named, 0 right |
+| SigLIP2 | no | 87.1% | 30%, 98.1% | 0.094 | 18 named, 3 right |
+| **SigLIP2** | **yes** | **88.1%** | **33%, 98.3%** | 0.098 | 18 named, 2 right |
+
+1. **Products missing from the catalog are the real blocker.** Take a product out and its
+   look-alike scores as high as a true match, so no cutoff separates the two. With text, every
+   wrong name given for a missing product is one Apple keyboard for the other, and neither has
+   its name printed on the front. Asking half the questions with the product missing is a guess
+   at how often that happens on a real stream.
+2. **A model name is excellent evidence, but rare.** When one was read and its product was in the
+   catalog, the answer was right 64 times out of 64 (8 photos). Only 14 of the 208 photos show one,
+   and 37 more show just the brand, which can't tell two Sony controllers apart.
+3. **DINOv2 makes the choice worse here.** SigLIP2 with text clears the precision and coverage
+   targets overall when every product is in the catalog (in 13 of the 20 splits one by one), but
+   not ECE. It was picked after seeing these photos, so it needs checking on new ones.
+   `matcher.py` still follows the blueprint.
+
+## Does the side-by-side check hold up?
+
+The same one-off check on 10 catalog splits (706 questions), all with text:
+
+| Who picks | Check | Product always in the catalog: named, right | ECE | Missing half the time: named, right | ECE |
+| --- | --- | --- | --- | --- | --- |
+| DINOv2 (the blueprint's order) | no | 11%, 87.3% | 0.158 | 5 named, 0 right | 0.145 |
+| DINOv2 | yes | 15%, 94.3% | 0.141 | 10 named, 6 right | 0.145 |
+| SigLIP2 | no | 32%, 97.8% | 0.117 | 9 named, 2 right | 0.168 |
+| **SigLIP2** | **yes** | **35%, 99.2%** | 0.108 | 11 named, 7 right | 0.166 |
+
+It helps everywhere on precision, but not enough where it matters: with products missing, the matcher
+still names about 1% of questions and is wrong on about 4 in 10 of those. Over the 822 pairs compared, the vision
+model said "same product" for 312 of 373 that were and for 177 of 449 that weren't, so its yes
+is weak evidence between look-alikes.
+
+## Limits
+
+- Small: 68 questions, and only microphones, webcams, keyboards, mice, headsets and controllers.
+  No microphone was a question in the main run.
+- Photos, not video crops. They were picked by eye, one whole product filling much of the
+  frame, before any matching was run, so blurred, small and half-hidden products are not tested.
+- Models, not colourways. Razer Naga, DeathAdder, AirPods and AirPods Pro each cover several generations.
+- Smaller models than the blueprint's (SigLIP2-base for so400m, DINOv2-base for DINOv3-L), to run on
+  a laptop. DINOv3 may re-rank better than DINOv2; its licence has to be accepted first.
+- The text reader is Apple's, standing in for Florence-2, on photos 960 px wide. Some of the names it
+  read are on shop cards beside the product. A longer name whose product is missing can still pass
+  for a shorter one ("AirPods Pro" for AirPods), unless what follows is a number.
+- `names.json` was written before reading the photos, with one fix after: "PlayStation" is printed
+  on every DualShock, so that product's name became "PlayStation Controller".
+- The vision model stands in for Qwen2.5-VL-7B, on pictures shrunk to 384 px. Its question was settled
+  on eight of these same photo pairs. It takes 5 to 6 s a pair on an M4 laptop, far too slow for live use there.
+- Only the best candidate is checked, not the blueprint's top 3.
+- Not built: feeds, Qdrant, priors, and voting over time.

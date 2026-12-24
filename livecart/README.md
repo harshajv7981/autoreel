@@ -30,6 +30,7 @@ livecart/
     harness/check.py       determinism checker: N runs, first differing line and frame
     harness/sweep.py       config sweep: one run per config, frames kept and events found side by side
     harness/gate.py        the P0 gate, end to end, on given or synthetic recordings
+    match/                 names the exact product in a photo, and measures how often it's right
     labels/                validators, double-label agreement, splits, coverage, CVAT converter, SKU page
     tests/                 pytest suite, run by .github/workflows/livecart-ci.yml
 ```
@@ -41,6 +42,9 @@ P1 (ingest and stage 1) has started on the parts that need neither a GPU nor rea
 footage; [`docs/livecart-p1-plan.md`](../docs/livecart-p1-plan.md) lists every P1 piece,
 what can be built now and what waits. In so far: the dedup hold, the config sweep, the
 score-bug reader and the IoU tracker (all below).
+
+P2 (naming the exact product) has a first matcher, measured on real photos. It doesn't pass
+its gate yet: [`docs/livecart-p2-matching.md`](../docs/livecart-p2-matching.md) has the numbers and why.
 
 ## Rules every file follows
 
