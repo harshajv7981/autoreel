@@ -1,8 +1,8 @@
 """Which exact product is in this crop (blueprint 3.5 and the P(correct) and margin gates of 3.6).
 
-The catalog holds a few pictures of each product as two sets of vectors: `s` from a
-text-and-image model (SigLIP2), used to find candidates, and `d` from an image-only model
-(DINO), used to pick between them. A match is only given when the calibrated chance of being
+The catalog holds a few pictures of each product as SigLIP2 vectors, and the closest product
+wins. The blueprint has DINO re-rank them; on two separate sets of photos that made it worse
+(docs/livecart-p2-matching.md). A match is only given when the calibrated chance of being
 right reaches tau and the best product beats the next one by a clear margin; otherwise the
 answer is None. Text read off the item comes first: a product name settles which product it is,
 and a brand rules out every other brand's. A vision model's answer to "are these the same
@@ -17,7 +17,6 @@ import numpy as np
 
 from .text import models_shown, shows
 
-TOP_K = 20
 TAU = 0.95
 MIN_MARGIN = 0.04
 
@@ -26,28 +25,26 @@ MIN_MARGIN = 0.04
 class Catalog:
     skus: np.ndarray     # product id of each catalog picture
     classes: np.ndarray  # its product class
-    s: np.ndarray        # pictures x dim, each row of length 1
-    d: np.ndarray
+    v: np.ndarray        # pictures x dim, each row of length 1
     names: dict[str, list[str]] = field(default_factory=dict)  # product id -> [brand, model]
 
 
 @dataclass
 class Candidate:
     sku: str
-    c_s: float     # best cosine over the product's pictures
-    c_d: float
-    margin: float  # c_d minus the next best product's c_d
+    score: float   # best cosine over the product's pictures
+    margin: float  # score minus the next best product's
     ocr: float = 0.0  # 1 if its model name was read on the item, 0.5 if only its brand was
-    photo: int = -1   # the product's catalog picture closest to the item, by d
+    photo: int = -1   # the product's catalog picture closest to the item
     same: float = 0.5  # the vision model's chance that the item and that picture are one product
 
     @property
     def features(self) -> list[float]:
         v = min(max(self.same, 0.001), 0.999)
-        return [self.c_s, self.c_d, self.margin, self.ocr, float(np.log(v / (1 - v)))]
+        return [self.score, self.margin, self.ocr, float(np.log(v / (1 - v)))]
 
 
-def rank(cat: Catalog, cls: str, s: np.ndarray, d: np.ndarray, without: str | None = None,
+def rank(cat: Catalog, cls: str, v: np.ndarray, without: str | None = None,
          text: list[str] = ()) -> Candidate | None:
     """The best product of this class, or None if none can be right. `without` hides one product;
     `text` is the lines read off the item."""
@@ -55,11 +52,9 @@ def rank(cat: Catalog, cls: str, s: np.ndarray, d: np.ndarray, without: str | No
     if not len(rows):
         return None
     skus, of = np.unique(cat.skus[rows], return_inverse=True)
-    c_s, c_d = np.full(len(skus), -1.0), np.full(len(skus), -1.0)
-    np.maximum.at(c_s, of, cat.s[rows] @ s)
-    np.maximum.at(c_d, of, cat.d[rows] @ d)
-    near = np.argsort(-c_s, kind="stable")[:TOP_K]
-    order = near[np.argsort(-c_d[near], kind="stable")]
+    score = np.full(len(skus), -1.0)
+    np.maximum.at(score, of, cat.v[rows] @ v)
+    order = np.argsort(-score, kind="stable")
     fits, ocr = order, 0.0
     if text and cat.names:
         # Brands are known even for products the catalog lacks; a hidden product's model name is not.
@@ -75,12 +70,11 @@ def rank(cat: Catalog, cls: str, s: np.ndarray, d: np.ndarray, without: str | No
     # The closest rival the text allows, or if it allows none, the closest of all. A lone
     # product has no rival to beat, so its margin is 0 and the gate refuses it.
     rivals = [k for k in fits if k != best] or [k for k in order if k != best]
-    margin = float(c_d[best] - c_d[rivals[0]]) if rivals else 0.0
+    margin = float(score[best] - score[rivals[0]]) if rivals else 0.0
     if ocr == 1 and len(fits) == 1:
         margin = max(margin, MIN_MARGIN)  # its name was read, so a lookalike is no doubt
     mine = rows[of == best]
-    return Candidate(str(skus[best]), float(c_s[best]), float(c_d[best]), margin, ocr,
-                     int(mine[np.argmax(cat.d[mine] @ d)]))
+    return Candidate(str(skus[best]), float(score[best]), margin, ocr, int(mine[np.argmax(cat.v[mine] @ v)]))
 
 
 class Calibrator:
@@ -121,7 +115,7 @@ def accept(p, margin, tau: float = TAU):
     return (np.asarray(p) >= tau) & (np.asarray(margin) >= MIN_MARGIN)
 
 
-def resolve(cat: Catalog, cal: Calibrator, cls: str, s: np.ndarray, d: np.ndarray, tau: float = TAU,
+def resolve(cat: Catalog, cal: Calibrator, cls: str, v: np.ndarray, tau: float = TAU,
             text: list[str] = (), check: Callable[[int], float] | None = None) -> str | None:
     """The product's id, or None when it isn't sure enough to name one. `check` compares the item
     with one catalog picture and gives the chance they are the same product.
@@ -129,7 +123,7 @@ def resolve(cat: Catalog, cal: Calibrator, cls: str, s: np.ndarray, d: np.ndarra
     shortcut: only the best candidate is checked, so a "no" can refuse it but not pick the next;
     check the blueprint's top 3 once the vision model is right often enough to choose.
     """
-    best = rank(cat, cls, s, d, text=text)
+    best = rank(cat, cls, v, text=text)
     if best and check:
         best.same = check(best.photo)
     return best.sku if best and accept(cal.p(best.features)[0], best.margin, tau) else None

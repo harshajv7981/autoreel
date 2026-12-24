@@ -87,6 +87,100 @@
    "Stadia Controller (52656461662).jpg",
    "Stadia Controller (52656461747).jpg",
    "Stadia Controller (52656461792).jpg"
+  ],
+  "lbl_sku_nintendo_64_controller": [
+   "N64-Controller-in-Hand.jpg",
+   "N64-controller-purple1.jpg",
+   "N64 (38494792846).jpg",
+   "Nintendo 64 controller.jpg",
+   "Nintendo 64 Pad (32562083020).jpg",
+   "InclusiveGameLab N64-Controller CC-BY-SA-4.jpg"
+  ],
+  "lbl_sku_gamecube_controller": [
+   "Super Smash Bros Ultimate GameCube Controller (Transparent) 01.png",
+   "Gamecube-controller.jpg",
+   "GameCube Controller in Jet Black (Transparent).png",
+   "GameCube Controller.png",
+   "Nintendo Gamecube Black Controller.JPG"
+  ],
+  "lbl_sku_super_famicom_classic_controller": [
+   "SNES Controller (50562165182).png",
+   "SNES Controller.jpg",
+   "SNES-Controller-in-Hand.jpg",
+   "Super-Famicom-Controller.jpg"
+  ],
+  "lbl_sku_nes_controller": [
+   "Nintendo-Entertainment-System-NES-Controller-FL.jpg",
+   "NES controller.JPG",
+   "Controller (15780779605).jpg",
+   "Nintendo-Entertainment-System-NES-Controller-FR.jpg",
+   "Wikipedia NES-CTRL.jpg",
+   "NES Control.JPG",
+   "NES controller.jpg",
+   "Nintendo NES Controll (16614268938).jpg"
+  ],
+  "lbl_sku_sega_mega_drive_controller": [
+   "Mega Drive 3 (4).jpg",
+   "Sega-Genesis-3But-Cont.jpg"
+  ],
+  "lbl_sku_sega_dreamcast_controller": [
+   "Sega Dreamcast Controller (PAL).png",
+   "Sega-Dreamcast-Controller-wVMU-FR.jpg",
+   "Dreamcast controller, take three.jpg",
+   "SEGA Dreamcast controller - Limited Millennium Model. (49970134126).jpg",
+   "Sega Dreamcast in Computerspielemuseum, Berlin (30720975756).jpg"
+  ],
+  "lbl_sku_xbox_one_wireless_controller": [
+   "Xbox One controller.JPG",
+   "Xbox One Winter Forces controller, San Mateo.jpg",
+   "Xbox One Wireless Controller (Model 1708, Patrol Tech).jpg",
+   "XBox One 手把 (25624218533).jpg",
+   "Control de xbox.jpg",
+   "Xbox One Controller Recon Tech Special Edition.jpg",
+   "Xbox One Controller, Phantom White.jpg",
+   "Xbox One Controller Halo 5 Master Chief Special Edition.jpg",
+   "Xbox One Controller Kait Diaz Special Edition.jpg"
+  ],
+  "lbl_sku_xbox_series_controller": [
+   "Xbox Series Controller Remix Special Edition.jpg",
+   "Xbox Wireless Controller, Model 1914 'Shock Blue'.jpg",
+   "Xbox Series Controller Lunar Shift.jpg",
+   "Xbox Series SX Controller Tune Squad Special Edition.jpg",
+   "XBox Series SX Aquashift Special Edition Controller.jpg",
+   "Xbox Wireless Controller black.jpg",
+   "Xbox series s controller.jpg",
+   "Xbox Series Controller Stellar Shift.jpg"
+  ],
+  "lbl_sku_joy_con_controllers": [
+   "Nintendo Switch Joy-Con Controllers.png",
+   "Nintendo-Switch-JoyCon-Grip-Chargeable-01.jpg",
+   "Nintendo Switch Joy-Con Grip Controller.png",
+   "SSBU Joy-Con controllers 03.jpg",
+   "Joy-Con SWS HD 20211117 HOF08190.png",
+   "Nintendo Switch Controller - 1.JPG",
+   "Joy-Con white and black model - 1.jpg"
+  ],
+  "lbl_sku_steam_controller_2015": [
+   "CyberPower Syber Steam Machine I (23254677306) (cropped) (transparent).png",
+   "Steam Controller (25483452893).jpg",
+   "Steam Controller (top) (24525157630).jpg",
+   "Steam-controllers (2015) (cropped).jpg",
+   "Steam controller, front. (22623957899).jpg"
+  ],
+  "lbl_sku_wii_nunchuk": [
+   "Wii nunchuk controller.jpg",
+   "Wii nunchuk controller side.jpg",
+   "Nunchuk Top.jpg",
+   "Nunchuk Front side.jpg"
+  ],
+  "lbl_sku_atari_cx40_joysticks": [
+   "Atari-2600-Joystick.jpg",
+   "Atari classic joystick (5947842508).jpg",
+   "Atari CX40 Joystick.jpg",
+   "Atari joystick (17335937326).jpg",
+   "Atari 2600 joystick (7973363174).jpg",
+   "Atari Joystick (3027058889).jpg",
+   "Atari XE joystick.jpg"
   ]
  },
  "gaming_mouse": {
@@ -167,6 +261,26 @@
    "Razer Deathadder.JPG",
    "Razer Kabuto 01 (17640755598).jpg",
    "Razer Kabuto 02 (17208196193).jpg"
+  ],
+  "lbl_sku_logitech_mx_518": [
+   "Logitech MX-518 New Front.JPG",
+   "Logitech MX-518.JPG",
+   "Logitech MX 518.JPG",
+   "Logitech (3572304985).jpg"
+  ],
+  "lbl_sku_logitech_m570": [
+   "羅技M570滑鼠維修 (21920482033).jpg",
+   "Logitech M570.jpg"
+  ],
+  "lbl_sku_mighty_mouse": [
+   "Apple Wired Mighty Mouse Top View.jpg",
+   "MIGHTY MOUSE WIRELESS.jpg",
+   "Apple Mighty Mouse Wireless in perspective.jpg",
+   "Apple Mighty Mouse top viewo.jpg",
+   "Mighty Mouse.JPG",
+   "334-365 Watermouse (Explored) - Flickr - Cebolledo.jpg",
+   "Mouse (14722875675).jpg",
+   "Apple mighty mouse.jpg"
   ]
  },
  "headset": {
@@ -232,6 +346,34 @@
   "lbl_sku_neumann_u87": [
    "Neumann U87 Condenser Microphone - Studio A, In Your Ear Studios.jpg",
    "Neumann U87 Condenser Microphone on the piano - Studio A, In Your Ear Studios (cropped).jpg"
+  ],
+  "lbl_sku_shure_sm58": [
+   "Portrait of a Shure SM58 Microphone (9632508732).jpg",
+   "Shure SM58-1708032215.jpg",
+   "SHURE SM58 (5290214000).jpg",
+   "Microphone (Shure SM58) (4900485245).jpg",
+   "Micro Shure SM58.jpg"
+  ],
+  "lbl_sku_shure_55_series_microphones": [
+   "Unidyne Shure 55S Microphone (53998050873).jpg",
+   "Shure Unidyne 55S (52363131083).jpg",
+   "Microphone at Sun Studio.jpg",
+   "Shure mikrofon 55S.jpg",
+   "Shure Super 55 Limited Edition.jpg"
+  ],
+  "lbl_sku_sennheiser_md_421_microphones": [
+   "Sennheiser MD 421 ks01.jpg",
+   "Sennheisermd421.JPG",
+   "Sennheiser md421.jpg"
+  ],
+  "lbl_sku_blue_microphones_yeti": [
+   "YouTubeMicrophone.jpg",
+   "Mikrofon pojemnościowy z wyjściem słuchawkowym Yeti USB firmy Blue Microphones.jpg",
+   "Yeti-USB-Microphone.jpg",
+   "Blue Yeti Blackout.jpg",
+   "Microphone in The Hub, KPL's Digital Lab. -KPLsnapshot (13871450833).jpg",
+   "Blue Yeti Blackout USB microphone (51844234538).jpg",
+   "My new Blue Yeti microphone has arrived! It is stunning. Thanks @alexragone for the reference (5062985688).jpg"
   ]
  },
  "mechanical_keyboard": {
@@ -266,6 +408,60 @@
   "lbl_sku_logitech_g15": [
    "Logitech G15 Keyboard.jpg",
    "Logitech Gaming-Keyboard G15.jpg"
+  ],
+  "lbl_sku_ibm_model_m_keyboard": [
+   "102-key Model M.jpg",
+   "IBM Industrial Model M Space Saving Keyboard crop.jpg",
+   "IBM Model M 1395622 keyboard.jpg",
+   "IBM Clavier M (French, APL).jpg",
+   "IBM Space Saving Keyboard with RGB modifiers.jpg",
+   "Brazilian 104-key ABNT2 keyboard.jpg",
+   "IBM Model M 1391403 keyboard.jpg",
+   "IBM Model M Keyboard, Keys arranged in the form of a pangram-1175.jpg"
+  ],
+  "lbl_sku_ibm_model_f_keyboard": [
+   "IBM Model F XT German keyboard.jpg",
+   "IBM model F 3887360487 ca719998f0 o.jpg",
+   "AT keyboard original layout.png",
+   "AT keyboard.jpg",
+   "IBM Model F 122.png",
+   "IBM Model F AT.png",
+   "IBM Model F 122-key Keyboard.jpg"
+  ],
+  "lbl_sku_apple_pro_keyboard_g5_era": [
+   "Apple tastatur.jpg",
+   "Apple Pro Keyboard (19886750).jpg",
+   "Apple Pro Keyboard.jpg",
+   "Apple Keyboard (A1048).jpg",
+   "2007 09 30 de Apple-Tastatur.jpg"
+  ],
+  "lbl_sku_apple_adjustable_keyboard": [
+   "Apple Adjustable Keyboard closed.jpg",
+   "Apple Adjustable Keyboard.jpg",
+   "AppleAdjustableKeyboard.jpg"
+  ],
+  "lbl_sku_happy_hacking_keyboards": [
+   "Wikimedia Hackathon 2016 keyboard (cropped).jpg",
+   "2018 Bay Area Mechanical Keyboard Meetup (45034409185).jpg",
+   "Happy Hacking Keyboard Lite 2 (Black) 2014-03-10.JPG",
+   "Happy Hacking Keyboard Professional 2.jpg",
+   "HHKB Pro Hybrid Type-S.jpg",
+   "2018 Bay Area Mechanical Keyboard Meetup (44130691080).jpg",
+   "Happy Hacking Keyboard Professional 02-2005.jpg"
+  ],
+  "lbl_sku_apple_extended_keyboard_ii": [
+   "Apple Extended Keyboard II-7508.jpg",
+   "Apple Extended Keyboard II.jpg",
+   "Apple Extended Keyboard.jpg",
+   "Apple Extended Keyboard II-7512.jpg",
+   "Canadian Multilingual.jpg"
+  ],
+  "lbl_sku_microsoft_natural_ergonomic_keyboard_4000": [
+   "Microsoft Natural Ergonomic Keyboard 4000.png",
+   "Keyboard, reassembled (2624326909).jpg",
+   "Microsoft Natural Ergonomic Keyboard 4000 and mouse.jpg",
+   "Microsoft Natural Ergonomic Keyboard 4000.jpg",
+   "Microsoft Ergonomic 4000 (2133420395).jpg"
   ]
  },
  "webcam": {

@@ -11,8 +11,8 @@ a side-by-side check by a vision model, on a small catalog of real photos.
 
 | File | Does |
 | --- | --- |
-| `photos.json`, `photos.py` | The 208 photos of 36 products, by name, and the downloader (Wikimedia Commons) |
-| `embed.py` | SigLIP2 and DINOv2 vectors for each photo |
+| `photos.json`, `photos.py` | The 352 photos of 62 products, by name, and the downloader (Wikimedia Commons) |
+| `embed.py` | SigLIP2 vectors for each photo |
 | `ocr.swift` | Reads the text on each photo with the Mac's built-in reader (offline, Mac only) |
 | `names.json`, `text.py` | Each product's brand and model name, and whether one was read |
 | `verify.py` | Asks a vision model if a photo and its best match are the same product (Qwen 3.5 9B in Ollama, local) |
@@ -29,8 +29,8 @@ python -m livecart.bench.match.verify  OUTSIDE_THE_REPO/photos
 python -m livecart.bench.match.measure OUTSIDE_THE_REPO/photos
 ```
 
-The matcher follows blueprint 3.5 and 3.6: SigLIP2 finds candidates, DINO picks between them,
-and a product is named only at P(correct) 0.95 or more and a margin of 0.04 over the next one.
+The matcher follows blueprint 3.5 and 3.6 with one change: SigLIP2 picks the product itself, with no
+DINO re-rank, because that did better on two separate sets of photos (below). A product is named only at P(correct) 0.95 or more and a margin of 0.04 over the next one.
 Text comes first: a model name read on the item settles which product it is, and a brand rules
 out other brands. One misread letter in five is forgiven, a wrong digit never is. The vision
 model's yes or no on the best candidate then counts towards P(correct).
@@ -42,6 +42,46 @@ an answer never comes from the same shoot. Every question is asked twice: with i
 the catalog, and with it taken out, when the only right answer is "no match".
 
 ## Result
+
+All 352 photos in one catalog, over 10 catalog splits (1,123 questions; the same photo is counted in
+several). With text, before the side-by-side check:
+
+| | Target | Every product in the catalog | Product missing half the time |
+| --- | --- | --- | --- |
+| Precision when it names a product | 0.95 or more | **0.998** (399 of 400) | 1.00, but only 15 named |
+| Coverage | 0.30 or more | **0.355** | **0.013** |
+| ECE (how far off its stated chances are) | 0.03 or less | **0.050** | **0.083** |
+
+Its first guess is right 87.6% of the time (DINOv2's: 77.3%). So with a complete catalog it meets
+precision and coverage but not ECE. When products can be missing it almost never names anything: a missing product's
+look-alike scores as high as a true match. On the default split it named one product in 214 questions, wrongly
+(one Apple keyboard for the other). The most common wrong first guesses are AirPods for AirPods Pro,
+DualShock 2 for DualShock 3, and the two Apple keyboards for each other.
+
+## SigLIP2 or DINOv2, on photos neither was chosen on
+
+SigLIP2 looked better on the first 208 photos, but was noticed on those same photos. So 144 new photos of 26
+other products were collected, and the rules were written before any was downloaded: SigLIP2 holds up
+if its first guess is right more often over 10 splits together and in at least 8 of the 10.
+
+| New photos only, 417 questions, with text | DINOv2 | SigLIP2 |
+| --- | --- | --- |
+| **First guess right** | 88.7% | **95.7%** (better in 9 splits, tied in 1) |
+| Confidence learned on the first 208 photos only: named, right | 113 (27%), all right | 215 (52%), all right |
+| Product missing half the time: named, right | 63, 88.9% | 111, 97.3% |
+
+**It holds up, so the matcher now uses SigLIP2 alone.** DINOv2 is worst on keyboards (90 of 116 right, against 112).
+
+- The rules also asked that SigLIP2's names be no less accurate with every product in the catalog. On the new photos the
+  matcher makes so few mistakes that confidence can't be learned from them in 7 of 10 splits for SigLIP2 (1 for DINOv2).
+  Confidence learned on the first photos was used for this instead, decided before seeing any numbers. In the
+  splits that did work, SigLIP2 named 69 with 1 wrong, and DINOv2 160 with none wrong.
+- The new products look less alike than the first ones, so these figures are higher than a real shop's would be.
+  With that confidence learned on the first photos and products missing half the time, neither names anything.
+
+## The first 208 photos: DINOv2 picking
+
+These results are from the first version (commit 675f957), where DINOv2 picked from SigLIP2's candidates.
 
 | | Target | Pictures only | With text | With text and the check |
 | --- | --- | --- | --- | --- |
@@ -57,7 +97,7 @@ With text, by class: mice 23 of 25, headsets 11 of 12, keyboards 9 of 11, webcam
 controllers 8 of 16. Most misses are close relatives: DualShock 2, 3 and 4 for each other,
 AirPods for AirPods Pro, and the two Apple keyboards for each other.
 
-## Why, from 20 different catalog splits
+### Why, from 20 different catalog splits
 
 Measured before the side-by-side check was added. One-off checks on the same photos, calling `measure()` with 20 seeds. Counts are summed over
 the splits (1,392 questions), so the same photo is counted several times. "SigLIP2" uses it in
@@ -80,10 +120,10 @@ place of DINOv2 throughout.
    and 37 more show just the brand, which can't tell two Sony controllers apart.
 3. **DINOv2 makes the choice worse here.** SigLIP2 with text clears the precision and coverage
    targets overall when every product is in the catalog (in 13 of the 20 splits one by one), but
-   not ECE. It was picked after seeing these photos, so it needs checking on new ones.
-   `matcher.py` still follows the blueprint.
+   not ECE. It was picked after seeing these photos, so it was then
+   checked on new ones (above).
 
-## Does the side-by-side check hold up?
+### Does the side-by-side check hold up?
 
 The same one-off check on 10 catalog splits (706 questions), all with text:
 
@@ -101,13 +141,14 @@ is weak evidence between look-alikes.
 
 ## Limits
 
-- Small: 68 questions, and only microphones, webcams, keyboards, mice, headsets and controllers.
-  No microphone was a question in the main run.
+- Small, and only microphones, webcams, keyboards, mice, headsets and controllers. The new photos add no
+  headsets or webcams: Commons had too few usable ones.
 - Photos, not video crops. They were picked by eye, one whole product filling much of the
   frame, before any matching was run, so blurred, small and half-hidden products are not tested.
-- Models, not colourways. Razer Naga, DeathAdder, AirPods and AirPods Pro each cover several generations.
+- Models, not colourways. Razer Naga, DeathAdder, AirPods and AirPods Pro each cover several generations,
+  and Mega Drive, Model M, Model F, Happy Hacking and Shure 55 several versions.
 - Smaller models than the blueprint's (SigLIP2-base for so400m, DINOv2-base for DINOv3-L), to run on
-  a laptop. DINOv3 may re-rank better than DINOv2; its licence has to be accepted first.
+  a laptop. DINOv3 may do better than DINOv2 did; its licence has to be accepted first.
 - The text reader is Apple's, standing in for Florence-2, on photos 960 px wide. Some of the names it
   read are on shop cards beside the product. A longer name whose product is missing can still pass
   for a shorter one ("AirPods Pro" for AirPods), unless what follows is a number.

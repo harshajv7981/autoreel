@@ -63,7 +63,7 @@ def main(folder: Path) -> None:
     text, out = folder / "text.json", folder / "same.json"
     lines = json.loads(text.read_text()) if text.exists() else None
     with np.load(folder / "vectors.npz", allow_pickle=False) as f:
-        _, rows, _ = ask(photos, f["s"], f["d"], lines, json.loads(NAMES.read_text()))
+        _, rows, _ = ask(photos, f["v"], lines, json.loads(NAMES.read_text()))
     same = json.loads(out.read_text()) if out.exists() else {}
     todo = sorted({r[3] for r in rows} - set(same))
     for n, pair in enumerate(todo, 1):
