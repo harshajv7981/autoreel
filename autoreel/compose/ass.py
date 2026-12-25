@@ -107,7 +107,10 @@ def build_ass(text: dict, style: dict, W: int, H: int, length: float) -> str:
     events.append(f"Dialogue: 2,{ts(0.05)},{ts(hook_end)},Hook,,0,0,0,,{{\\fad(220,180){pop}}}{prefix}{l1}\\N{l2}")
     if layout == "label" and text.get("label"):
         events.append(f"Dialogue: 2,{ts(0)},{ts(length)},Label,,0,0,0,,{{\\fad(300,0)}}{esc(text['label']).upper()}")
-    if beats:
+    spoken = text.get("speech") or []
+    for a, z, line in spoken:
+        events.append(f"Dialogue: 1,{ts(a)},{ts(z)},Beat,,0,0,0,,{prefix}{numbers_accent(line, accent)}")
+    if beats and not spoken:
         start = max(1.2, hook_end if layout == "minimal" else 1.2)
         span = max(1.0, (length - 0.3 - start) / len(beats))
         an, bx = (1, 70) if layout == "lower_third" else (2, W // 2)
@@ -120,7 +123,8 @@ def build_ass(text: dict, style: dict, W: int, H: int, length: float) -> str:
 
     # then -> now timeline: makes the age of the footage visible and moving
     year, now = text.get("year"), text.get("now_year")
-    if style.get("timeline", True) and year and now and now - year >= 5:
+    # (always with speech captions: they replace the written ones that say how old it is)
+    if (spoken or style.get("timeline", True)) and year and now and now - year >= 5:
         x0, x1, ty = 210, W - 210, H - 205
         t_in, t_out = 0.4, min(length, 5.5)
         events += [

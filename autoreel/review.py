@@ -32,6 +32,8 @@ def write_review_page(cfg, db) -> Path:
         ' (uploads with the AI disclosure)' if meta.get('ai_media') == 'realistic' else ''}{
         ''.join(f" · {html.escape(sc.get('kind', ''))}: {html.escape(sc.get('background', ''))}" for sc in meta.get('scenes', []))}{
         f"<br>Variety: {html.escape(meta['variety_note'])}" if meta.get('variety_note') else ''}</p>
+    {f"<p>Spoken captions: {html.escape(meta['speech'])}<br><b>Listen for:</b> "
+     f"{html.escape(', '.join(meta.get('speech_check') or []) or 'nothing flagged')}</p>" if meta.get('speech') else ''}
     <pre>{html.escape(meta['description'])}</pre>
     <p class="muted">Moment {row['start']:.0f}-{row['end']:.0f}s · score {row['score']:.2f}
       · judge: {html.escape(str(judged.get('reason', '')))} · copy: {html.escape(str(meta.get('copy_source')))}</p>
@@ -83,6 +85,8 @@ def notify_new_clip(cfg, row) -> None:
         return
     meta = json.loads(row["meta"])
     caption = (f"#{row['id']} {row['channel']}\n{meta['title']}\n{' / '.join(meta['hook'])}\n\n"
+               + (f"Check the spoken captions: {', '.join(meta['speech_check'])[:300]}\n\n"
+                  if meta.get("speech_check") else "") +
                f"Reply: ok {row['id']}  or  no {row['id']}")
     try:
         _tg_call(token, "sendVideo", {"chat_id": chat, "caption": caption[:1000]}, ("video", row["video"]))

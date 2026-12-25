@@ -114,13 +114,13 @@ def render_base(src: Path, start: float, end: float, out: Path, cfg, seed: int,
 
 def compose(src: Path, start: float, end: float, copy: dict, credit_line: str, out: Path,
             cfg, seed: int, music: Path | None, original_audio: bool = False, label: str = "",
-            year: int | None = None) -> Path:
+            year: int | None = None, speech: list | None = None) -> Path:
     import datetime
     text = {"line1": copy["hook_line1"], "line2": copy["hook_line2"], "keyword": copy.get("keyword", ""),
-            "beats": copy.get("beats") or [], "credit": credit_line, "label": label,
+            "beats": copy.get("beats") or [], "speech": speech, "credit": credit_line, "label": label,
             "year": year, "now_year": datetime.date.today().year}
     renderer = cfg.compose.renderer
-    if renderer == "hyperframes":
+    if renderer == "hyperframes" and not speech:      # its template has no timed captions
         from .hyperframes import render_overlay
         base = out.with_name(out.stem + ".base.mp4")
         render_base(src, start, end, base, cfg, seed, None, music, original_audio)
