@@ -1,6 +1,7 @@
 """Stat Shorts: football + cricket stories, rendering, trend priority, full agent cycle."""
 import json
 import random
+import re
 import sqlite3
 from pathlib import Path
 
@@ -54,6 +55,21 @@ def test_football_stories(tmp_path, monkeypatch):
     assert set(race.series) == {"Arsenal", "Chelsea", "Liverpool", "Everton"}     # " FC" cleaned
     assert all(len(v) == 2 for v in race.series.values())
     assert "public domain" in race.licence.lower()
+
+
+def test_football_says_which_season_it_starts_from(tmp_path, monkeypatch):
+    """The data starts in August 2010, so "since 2010" would promise that spring's matches too."""
+    monkeypatch.setattr(football, "season_names", lambda first, today=None: ["2010-11", "2011-12"])
+    st = football.stories("en.1", football_cache(tmp_path), 2010)
+    said = [f"{s.title} {s.subtitle} {s.facts} {s.summary}" for s in st]
+    assert any("since 2010/11" in t for t in said)
+    assert not [t for t in said if re.search(r"since 2010(?!/11)", t)]
+    copy = {"hook_line1": "Five goals", "hook_line2": "in one match", "keyword": "Five",
+            "title": "The biggest wins since 2010", "description": "The biggest Premier League wins, ranked by goal margin."}
+    facts = "Biggest Premier League wins since 2010/11: #1 Arsenal 5-0 Chelsea"
+    assert copywriter.lint(copy, facts) == ["write 'since 2010/11', not 'since 2010'"]
+    assert copywriter.lint({**copy, "title": "The biggest wins since 2010/11"}, facts) == []
+    assert copywriter.lint({**copy, "title": "The biggest win came in 2010"}, facts) == []
 
 
 def test_football_skips_leagues_with_missing_results(tmp_path, monkeypatch):

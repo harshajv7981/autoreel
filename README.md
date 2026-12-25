@@ -137,8 +137,8 @@ none of the copyright problems that end sports-clip channels. Statistics are fac
 | Format | Example |
 |---|---|
 | Bar race | "Most IPL runs of all time": bars overtake each other season by season |
-| Ranking countdown | "Fastest fifties in IPL history" or "Longest Premier League unbeaten runs since 2010", counting down to #1 |
-| Duel | "Manchester City vs Liverpool: points since 2010" with racing lines and live counters |
+| Ranking countdown | "Fastest fifties in IPL history" or "Longest Premier League unbeaten runs since 2010/11", counting down to #1 |
+| Duel | "Manchester City vs Liverpool: points since 2010/11" with racing lines and live counters |
 
 * **Data:** cricket from Cricsheet's IPL files; football from openfootball (Premier League, La Liga,
   Bundesliga; dedicated to the public domain). Cricsheet's data is under the

@@ -1,4 +1,4 @@
-"""Football stats from openfootball (public domain): league results since 2010."""
+"""Football stats from openfootball (public domain): league results since the 2010/11 season."""
 import json
 import re
 import urllib.request
@@ -143,6 +143,7 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
         log.warning("football %s skipped: results missing in %s", code, ", ".join(gaps) or "every season")
         return []
     names = done                     # totals use full seasons only; the running one gets its own race
+    since = f"since {names[0].replace('-', '/')}"     # not "since 2010": the data misses that spring's matches
     out: list[StatStory] = []
     base = dict(sport="football", competition=code, source_name=SOURCE[0], source_url=SOURCE[1],
                 licence=SOURCE[2], keywords=[league.lower(), "football", "soccer", code])
@@ -164,11 +165,11 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
     final = sorted(((t, tot[t]) for t in top), key=lambda kv: kv[1], reverse=True)
     out.append(StatStory(
         id=f"fb:{code}:alltime_points:{names[-1]}:{len(seasons[names[-1]])}", kind="bar_race",
-        title=f"Most {league} points since {names[0][:4]}", subtitle="Points won in matches, season by season",
+        title=f"Most {league} points {since}", subtitle="Points won in matches, season by season",
         unit="points", steps=[s.replace("-", "/") for s in names], series={t: series[t] for t in top},
         facts=f"{league} total points from {names[0]} to {names[-1]} ({note}): " +
               numbered(f"{t} {fmt(v)}" for t, v in final[:10]) + f". Seasons: {len(names)}.",
-        summary=f"Which club has collected the most {league} points since {names[0][:4]}", **base))
+        summary=f"Which club has collected the most {league} points {since}", **base))
 
     # 2) title race, week by week: the running season once it has enough results, else the last full one
     cur = running if len(seasons.get(running, [])) >= 150 else done[-1]
@@ -210,10 +211,10 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
     if rank:
         out.append(StatStory(
             id=f"fb:{code}:biggest_wins:{len(allm)}", kind="ranking",
-            title=f"The biggest wins in {the_league} since {names[0][:4]}", subtitle="Ranked by goal margin",
+            title=f"The biggest wins in {the_league} {since}", subtitle="Ranked by goal margin",
             unit="goal margin", ranking=rank,
-            facts=f"Biggest {league} wins since {names[0][:4]}: " + numbered(f"{n} on {d}" for n, _, d in rank) + ".",
-            summary=f"The most lopsided {league} results since {names[0][:4]}", **base))
+            facts=f"Biggest {league} wins {since}: " + numbered(f"{n} on {d}" for n, _, d in rank) + ".",
+            summary=f"The most lopsided {league} results {since}", **base))
 
     # 4) most goals in a single season (club)
     rows = []
@@ -227,14 +228,13 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
     if best:
         out.append(StatStory(
             id=f"fb:{code}:most_goals_season:{done[-1]}", kind="ranking",
-            title=f"Most goals in one {league} season since {names[0][:4]}", subtitle="Club goals in a season",
+            title=f"Most goals in one {league} season {since}", subtitle="Club goals in a season",
             unit="goals", ranking=[(f"{t} ({s})", v, s) for t, v, s in best],
-            facts=f"Most {league} goals in a season since {names[0][:4]}: " +
+            facts=f"Most {league} goals in a season {since}: " +
                   numbered(f"{t} {v} goals in {s}" for t, v, s in best) + ".",
             summary=f"The highest-scoring {league} seasons by a club", **base))
 
     # 5) more club records
-    since = f"since {names[0][:4]}"
     table = defaultdict(lambda: [0, 0])                    # (club, season) -> points, goals conceded
     clean_sheets, goals = defaultdict(int), {t: [0] * len(names) for t in teams}
     for k, s in enumerate(names):
@@ -282,6 +282,6 @@ def stories(code: str, cache: Path, first_season: int = 2010) -> list[StatStory]
             unit="points", steps=[s.replace("-", "/") for s in names], series={a: series[a], b: series[b]},
             facts=f"{a} {fmt(tot[a])} points and {b} {fmt(tot[b])} points in {the_league} from {names[0]} to "
                   f"{names[-1]} ({note}), a gap of {fmt(abs(tot[a] - tot[b]))}.",
-            summary=f"{a} and {b} side by side since {names[0][:4]}", **base))
+            summary=f"{a} and {b} side by side {since}", **base))
     log.info("football %s: %d stories from %d seasons (%s)", code, len(out), len(names), span)
     return out

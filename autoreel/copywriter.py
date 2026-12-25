@@ -91,6 +91,11 @@ def lint(copy: dict, facts: str) -> list[str]:
         if n.rstrip(".,").replace(",", "") not in known_numbers:
             problems.append(f"the number {n.rstrip('.,')!r} is not in the facts - don't invent numbers")
 
+    # Honesty: "since 2010" also promises the spring of 2010, which data starting in 2010/11 doesn't have.
+    for season, year in re.findall(r"since ((\d{4})/\d\d)", facts):
+        if re.search(rf"\b(since|from) {year}(?![/\d-])", low):
+            problems.append(f"write 'since {season}', not 'since {year}'")
+
     # Honesty: proper names must come from the source facts, never invented.
     known = facts.lower()
     named = f"{title}. {desc}. " + ". ".join(str(b) for b in beats)
