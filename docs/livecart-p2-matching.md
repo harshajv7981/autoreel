@@ -56,7 +56,7 @@ Without the check it named 400 (1 wrong, ECE 0.050) and 15 (none wrong, ECE 0.08
 products, but doesn't make its stated chances any better.
 
 Its first guess is right 87.6% of the time (DINOv2's: 77.3%). So with a complete catalog it meets
-precision and coverage but not ECE. When products can be missing it rarely names anything: a missing product's
+precision and coverage. Its ECE is over the target, but this few questions can't tell whether that is real (a larger test is below). When products can be missing it rarely names anything: a missing product's
 look-alike scores as high as a true match. On the default split it named 10 products in 214 questions, one
 wrongly (AirPods for AirPods Pro, which was missing). The most common wrong first guesses are AirPods for AirPods Pro,
 DualShock 2 for DualShock 3, and the two Apple keyboards for each other.
@@ -104,16 +104,51 @@ were and for 292 of 868 that weren't (68 of 276 on the new photos, 177 of 449 on
 "Half the time" was a guess, and a harsh one. The current matcher, with text and the check, on all 352 photos and
 10 splits, with confidence learned at each rate:
 
-| Questions whose product is missing | Named, wrong | Precision | Coverage | ECE |
-| --- | --- | --- | --- | --- |
-| None | 422, 1 | 0.998 | 0.375 | 0.054 |
-| 5% | 386, 7 | 0.982 | 0.338 | 0.067 |
-| 10% | 339, 9 | 0.973 | 0.294 | 0.060 |
-| 20% | 273, 13 | 0.952 | 0.231 | 0.079 |
-| 30% | 181, 15 | 0.917 | 0.148 | 0.083 |
-| 50% | 42, 1 | 0.976 | 0.036 | 0.089 |
+| Questions whose product is missing | Named, wrong | Precision | Coverage | ECE | ECE if its chances were exactly right |
+| --- | --- | --- | --- | --- | --- |
+| None | 422, 1 | 0.998 | 0.375 | 0.054 | 0.055 |
+| 2% | 392, 6 | 0.985 | 0.344 | 0.069 | 0.059 |
+| 5% | 349, 9 | 0.974 | 0.303 | 0.068 | 0.064 |
+| 10% | 272, 11 | 0.960 | 0.233 | 0.079 | 0.068 |
+| 20% | 172, 13 | 0.924 | 0.141 | 0.089 | 0.074 |
+| 30% | 120, 11 | 0.908 | 0.097 | 0.090 | 0.073 |
+| 50% | 42, 1 | 0.976 | 0.036 | 0.089 | 0.065 |
 
-So precision and coverage are met up to about 5% missing. ECE isn't met at any rate. The real rate on a stream isn't known.
+So precision and coverage are met up to about 5% missing, with nothing to spare on coverage there.
+
+Correction: the 5% to 30% rows first published here (commit 86a47ab) were too good. The one-off script filtered the
+missing products more than once, so fewer were missing than the table said. The other rows were right.
+
+### ECE can't be judged on this few questions
+
+The last column keeps the matcher's stated chances and draws the answers from them, so the chances are exactly right.
+It still scores 0.055, because each split has only about 111 questions. So with every product in the catalog, 0.054
+is no sign that the stated chances are wrong, and no matcher could be shown to pass 0.03 here.
+With products missing half the time the gap is real: when it says about 85% it is right 68% of the time.
+
+With exact chances, 1,000 separate questions typically score 0.020 (under 0.03 in 19 runs of 20) and 3,000 score 0.011. The
+blueprint's 3,000 labelled appearances would be enough. These 352 photos aren't, however they are split. So more photos
+were collected (next section).
+
+### How often would gear really be missing?
+
+No published figure was found. As a stand-in, the mouse, keyboard and headset of 100 professional Valorant players on
+[one public gear list](https://prosettings.net/lists/valorant/), read on 25 December 2026 (293 items, colours ignored):
+
+| | Mice | Keyboards | Headsets |
+| --- | --- | --- | --- |
+| Different models | 46 | 28 | 24 |
+| Unreleased or custom-built, so in no catalog | 3 of 100 | 6 of 99 | 0 of 94 |
+| Missing if the catalog has the 20 most used | 26% | 8% | 4% |
+| Missing for one half of the players, if the catalog has all the other half use | 41% | 22% | 18% |
+
+- **A complete catalog would miss about 3%** (9 of 293), inside what the matcher can take. A catalog of popular products would not:
+  32 of the 46 mice belong to one player each.
+- So the catalog needs every model that might appear, not just the ones with an offer. A product with
+  no offer can still be matched and then parked, as the blueprint already does when none is in stock.
+- 69 of the 293 are linked to the maker's own shop, not Amazon (54 of the 99 keyboards are Wooting's), so Amazon alone may not be enough.
+- These are professionals in one game, not streamers, and what they are listed as using, not what a camera shows. Whether
+  each product is still on sale wasn't checked. Microphones and webcams aren't on the list.
 
 ### Tried and not built: more signals
 
@@ -130,6 +165,57 @@ Rules were written first: choose on the first 208 photos, then test once on the 
 | First 208 (chosen here) | 0.68, 0.78 | 11, 4 then 19, 4 | 0.010, 0.021 | 0.164, 0.121 |
 | **144 newer (the test)** | 0.95, **0.91** | 136, 1 then 82, 1 | 0.323, **0.193** | 0.085, **0.095** |
 | All 352 | 0.82, 0.84 | 42, 1 then 23, 0 | 0.036, 0.020 | 0.089, 0.068 |
+
+## Do its stated chances hold, on 1,183 questions?
+
+**Yes for the whole mix (ECE 0.024, target 0.03), but not for streaming gear on its own.**
+
+840 more Commons photos were added: 105 other products from 389 uploaders, mostly cameras, phones, music players and
+handheld consoles. With the first 352 that makes 1,192 photos. The rules were written before any new photo was downloaded.
+Each photo is a question once, against up to 4 photos of each product, never by the same uploader. The matcher is
+unchanged, and its confidence is always learned on other products (5 folds by product).
+
+The main test puts every question together, with every product in the catalog. The next two rows are the same answers, split:
+
+| Same confidence, learned on the whole mix | Questions | Says, is right | ECE | ECE if its chances were exactly right | 95% range |
+| --- | --- | --- | --- | --- | --- |
+| **All (the main test)** | 1,183 | 69%, 69% | **0.024** | 0.026 | 0.020 to 0.052 |
+| Streaming gear (the first 352 photos) | 348 | 79%, 86% | **0.084** | 0.042 | 0.053 to 0.135 |
+| New products | 835 | 64%, 61% | **0.042** | 0.031 | 0.033 to 0.081 |
+
+The range comes from redrawing the products, so another mix of products could still land over 0.03.
+
+| It says about | 5% | 15% | 25% | 35% | 45% | 55% | 65% | 75% | 85% | 97% |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| It is right | 4% | 15% | 30% | 40% | 48% | 58% | 61% | 68% | 87% | 98% |
+| Questions | 50 | 53 | 76 | 68 | 84 | 73 | 116 | 107 | 145 | 411 |
+
+- **The pass hides two opposite errors:** too cautious on streaming gear, slightly too sure on the new products.
+- **Confidence doesn't carry over to other kinds of product.** Learned on streaming gear alone and used on the new products,
+  ECE is 0.091. When it says about 75% it is right 44% of the time. So each new category needs labelled photos of its own.
+- **Streaming gear alone is still undecided.** Learned and used on gear only, ECE is 0.039, where exactly right chances
+  would score 0.035 (range 0.025 to 0.079). That needs more photos of gear, not of other things.
+- It named 312 products, 2 wrong (an iPod nano as an iPod mini, a Canon 550D as a 500D), with coverage 0.263. The new
+  products are not streaming gear, so they judge confidence only, not the precision and coverage gates.
+
+With products missing, confidence learned at each rate:
+
+| Questions whose product is missing | Questions | Named, wrong | Coverage | ECE | ECE if its chances were exactly right |
+| --- | --- | --- | --- | --- | --- |
+| 2.3% | 1,211 | 297, 4 | 0.248 | 0.026 | 0.026 |
+| 3.3% | 1,224 | 290, 4 | 0.242 | 0.025 | 0.025 |
+| 8.6% | 1,294 | 254, 4 | 0.212 | 0.024 | 0.025 |
+
+The plan was 3%, 5% and 10%; the fixed draw came out a little lower.
+
+Two things to know about the photos:
+
+- The download paused part-way, so the vectors of the first 84 products were computed before the last 26 were sorted. No match,
+  score or answer was looked at until all sorting was done. The rules had asked for all sorting to come first.
+- Commons categories are sometimes wrong. Two "iPhone 6s" photos showed an iPhone 6's model number and were left
+  out. Others may remain, and each would count against the matcher.
+
+This was run with one-off scripts, and neither they nor the list of new photos is in the repo.
 
 ## The first 208 photos: DINOv2 picking
 
@@ -193,8 +279,8 @@ is weak evidence between look-alikes.
 
 ## Limits
 
-- Small, and only microphones, webcams, keyboards, mice, headsets and controllers. The new photos add no
-  headsets or webcams: Commons had too few usable ones.
+- Small, and the precision and coverage figures are only for microphones, webcams, keyboards, mice, headsets and controllers.
+  The 144 newer photos add no headsets or webcams: Commons had too few usable ones.
 - Photos, not video crops. They were picked by eye, one whole product filling much of the
   frame, before any matching was run, so blurred, small and half-hidden products are not tested.
 - Models, not colourways. Razer Naga, DeathAdder, AirPods and AirPods Pro each cover several generations,
