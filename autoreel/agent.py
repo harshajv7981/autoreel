@@ -13,7 +13,7 @@ import json
 import random
 from pathlib import Path
 
-from . import copywriter, log, sources, trends, variety, visuals
+from . import copywriter, log, sources, speech, trends, variety, visuals
 from .compose import compose, pick_music, style_for
 from .db import DB
 from .ff import grab_frames
@@ -80,6 +80,18 @@ class Agent:
             return (not silent_era), None, 0
         return False, None, 1 if mode == "none" else 2
 
+    def listen(self, ch, item, video: Path) -> list | None:
+        """Words spoken in the film ([] when not captioning speech), or None if it must not be used.
+
+        One blocked word rules out the whole film: Whisper mishears the next one ("Jeff" for a slur)."""
+        if not ch.get("speech_captions") or not self._audio(item)[0]:
+            return []
+        words = speech.words_in(video, self.cfg)
+        if speech.has_blocked(words, self.cfg.speech.get("blocked_words") or []):
+            log.info("skip %s: blocked word in the narration", item.source_id)
+            return None
+        return words
+
     # ------------------------------------------------------------ one source -> clips
     def clips_from_source(self, ch, item, source_row: int, video: Path, want: int, topic=None) -> int:
         lo, hi = ch.clip_seconds
@@ -87,19 +99,29 @@ class Agent:
         room = self.cfg.policy.max_clips_per_source - len(existing)
         if room <= 0:
             return 0
+        words = self.listen(ch, item, video)
+        if words is None:
+            return 0
         made = 0
         for m in find_moments(video, lo, hi, top_k=self.cfg.finder.candidates_per_source,
                               fps=self.cfg.finder.analysis_fps, skip_edges=self.cfg.finder.skip_edges):
             if made >= min(want, room):
                 break
-            if any(m.start < b and m.end > a for a, b in self.db.used_spans(source_row)):
+            used = self.db.used_spans(source_row)
+            if any(m.start < b and m.end > a for a, b in used):
                 continue
+            spoken = speech.fit(words, m.start, m.end, lo * 0.85, hi, avoid=used) if words else None
+            if spoken:
+                m.start, m.end, said = spoken
             verdict = self.judge(video, m.start, m.end, item, ch.voice, topic, ch.get("judge_hint") or "")
             if not verdict["keep"]:
                 log.info("judge rejected %.0f-%.0fs: %s", m.start, m.end, verdict.get("reason"))
                 continue
             seed = seed_for(ch.name, item.source_id, m.start)
             copy = copywriter.write(self.llm, item, verdict, ch.voice, seed, topic=topic)
+            if spoken and not item.year and getattr(topic, "kind", "") == "sport" and \
+                    copywriter.era_cue_missing({**copy, "beats": []}):
+                spoken = None                    # only the written captions say how old this footage is
             recent = variety.recent_meta(self.db, ch.name)
             copy, similar = variety.fresh_title(copy, [r.get("title", "") for r in recent])
             layouts, frames = self.cfg.compose.get("layouts"), self.cfg.compose.get("frames")
@@ -125,7 +147,8 @@ class Agent:
                     scene = self.scenes.make(ch, "opener", lines, facts, seed, out_dir / f"{seed:08x}.scene.mp4", sec)
             body = out.with_name(out.stem + ".body.mp4") if scene else out
             compose(video, m.start, m.end, copy, credit, body, self.cfg, look, music,
-                    original_audio=original, label=label, year=item.year)
+                    original_audio=original, label=label, year=item.year,
+                    speech=speech.lines(said, m.start, m.end - m.start) if spoken else None)
             if scene:
                 visuals.prepend(scene.path, body, out, self.cfg, mute_scene=not original and not music)
                 body.unlink(missing_ok=True)
@@ -146,6 +169,10 @@ class Agent:
                 "source_title": item.title, "source_url": item.page_url, "licence": item.licence,
                 "topic": topic.to_json() if topic else None, "moment": m.features,
             }
+            if spoken:
+                meta["speech"] = " ".join(w.text for w in said)
+                meta["speech_check"] = speech.to_check(
+                    said, f"{item.title} {item.text} {topic.title + ' ' + topic.facts if topic else ''}")
             status = "review" if self.cfg.review.require_approval else "approved"
             clip_id = self.db.add_clip(ch.name, source_row, m.start, m.end, m.score, verdict, out, meta, status)
             existing = self.db.clips_from_source(source_row)
@@ -209,6 +236,9 @@ class Agent:
         need = ch.buffer - self.db.pipeline_count(ch.name)
         if need <= 0:
             log.info("%s: buffer full", ch.name)
+            return 0
+        if ch.get("speech_captions") and (why := speech.problem(self.cfg)):
+            log.error("%s: skipped, speech captions are on but %s", ch.name, why)
             return 0
         log.info("%s: making %d new Short(s)", ch.name, need)
         rk = ch.get("ranking") or {}

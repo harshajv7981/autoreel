@@ -2,7 +2,7 @@
 
 An agent that turns **public-domain footage** and **sports data** into YouTube Shorts, and uploads the
 ones you approve on a schedule. It follows what people are reading about today, finds real archival
-footage that belongs to that story, tells it with on-screen text (no voice-over), and every week
+footage that belongs to that story, tells it with on-screen text (no added voice-over), and every week
 stitches the best moments into a long video.
 
 ## What's in this repo
@@ -110,6 +110,24 @@ The ranking format popular with clip channels, built only from licensed footage:
 * **No repeats:** every span used by a ranking is recorded, so neither single Shorts nor later rankings reuse it.
 * **Settings:** `channels[].ranking` - `share` (about 1 in 3 Shorts), `items`, `item_seconds`, `themes`.
   On by default for `sports-action-history` (and `classic-comedy` when enabled).
+
+## Speech captions (narrated newsreels)
+
+With `speech_captions: true` on a channel (set for `archive-trends` and `sports-action-history`), clips with clear
+narration are captioned with what the narrator says, in place of the written fact captions.
+
+* **Setup:** `brew install whisper-cpp`, then download the 150 MB English speech model. It all runs on your computer.
+  ```bash
+  mkdir -p data/models && curl -L -o data/models/ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+  ```
+  Without them the channel is skipped with an error, because the blocked-word check can't run either.
+* **Cuts:** the clip moves to start and end on whole sentences. If there's too little clear speech, or no run of
+  sentences fits `clip_seconds`, the clip keeps its written captions.
+* **Blocked words:** old newsreels use slurs. If one from `speech.blocked_words` is heard anywhere in a film, the whole
+  film is skipped, rankings included. Whisper can still mishear every one of them, so listen before approving.
+* **Check the names:** Whisper gets names wrong. The review page shows the transcript and lists doubtful words and
+  names the source never mentions; Telegram lists them too. There's no caption editor: reject a clip that's wrong.
+* **Dating the footage:** the then-to-now timeline is always shown when the film's year is known.
 
 ## Cricket & football stat Shorts
 
@@ -318,6 +336,7 @@ autoreel/stats/            stat Shorts: football + cricket data, chart renderer,
 autoreel/sources/          internet_archive, nasa, local + licence policy
 autoreel/finder.py         visual moment finder
 autoreel/copywriter.py     caption drafting + lint
+autoreel/speech.py         captions from the narration (whisper.cpp)
 autoreel/compose/          ffmpeg composer, 6 ASS layouts, HyperFrames overlay
 autoreel/visuals/          AI scenes: Claude-designed motion graphics, optional Gemini backdrops
 autoreel/variety.py        anti-template checks (titles, layouts)

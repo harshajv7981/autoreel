@@ -92,6 +92,12 @@ visuals:                       # AI-made scenes around the real footage and stat
 shorts:
   max_seconds: 58              # Shorts over 1 minute are BLOCKED if they get any Content ID claim
 
+speech:                        # for channels with speech_captions: true (needs whisper.cpp, see README)
+  model: ./data/models/ggml-base.en.bin
+  # a film where the narrator says one of these is never used (whole words, any case)
+  blocked_words: [jap, japs, chink, chinks, gook, gooks, wop, wops, dago, dagos, kike, kikes, spic, spics,
+                  coon, coons, darkie, darkies, nigger, niggers, negro, negroes, injun, injuns, squaw, kraut, krauts]
+
 finder:
   analysis_fps: 4
   skip_edges: 0.06             # ignore first/last 6% (titles, credits)
@@ -129,6 +135,7 @@ channels:
   - name: archive-trends       # flagship: real archival footage behind what people are reading about today
     enabled: false
     token: ./secrets/token_archive-trends.json
+    speech_captions: true      # caption the narration, cut on whole sentences
     playlist_id: null
     voice: >-
       Curious and precise, like a historian who loves a good surprise. Connects today's news to
@@ -149,6 +156,7 @@ channels:
   - name: sports-action-history   # real sports and stunts from 1900-1967 newsreels; never modern matches
     enabled: false
     token: ./secrets/token_sports-action-history.json
+    speech_captions: true      # caption the narration, cut on whole sentences
     playlist_id: null
     voice: >-
       Energetic but plain-spoken, like a sports historian who can't believe what athletes did back then.

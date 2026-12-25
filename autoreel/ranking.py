@@ -56,6 +56,8 @@ def candidates(agent, ch, theme: dict, need: int, item_len) -> list[dict]:
         used = agent.db.used_spans(row["id"])
         item = SimpleNamespace(source_id=row["source_id"], title=row["title"], year=row["year"],
                                text=json.loads(row["meta"] or "{}").get("text", ""))
+        if agent.listen(ch, item, path) is None:
+            continue
         for m in find_moments(path, item_len[0], item_len[1], top_k=4, fps=agent.cfg.finder.analysis_fps,
                               skip_edges=agent.cfg.finder.skip_edges):
             if any(m.start < b and m.end > a for a, b in used):

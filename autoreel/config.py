@@ -40,6 +40,8 @@ def load_config(path: str | Path) -> Cfg:
     for sub in ("downloads", "work", "renders", "review"):
         (cfg.paths.data / sub).mkdir(parents=True, exist_ok=True)
 
+    if cfg.get("speech"):
+        cfg.speech.model = res(cfg.speech.get("model"))
     cfg.youtube.client_secret = res(cfg.youtube.client_secret)
     cap = (cfg.get("shorts") or {}).get("max_seconds", 58)
     for ch in cfg.channels:
