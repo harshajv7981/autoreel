@@ -205,10 +205,36 @@ def topic_block(topic) -> str:
             f"- Topic facts (Wikipedia): {topic.facts[:900]}\n{note}")
 
 
-def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, topic=None) -> dict:
+def _doubtful(item, heard: list) -> list[str]:
+    from . import speech                # it imports this module
+    return speech.to_check(heard, f"{item.title} {item.text}")
+
+
+def source_facts(item, judged: dict, heard: list) -> str:
+    """What the copy may name. With narration, only this clip's own words count: a newsreel's notes cover
+    every story on the reel. Words that may be misheard are left out."""
+    if not heard:
+        return f"{item.title} {item.year or ''} {item.text} {judged.get('what_happens', '')}"
+    doubtful = _doubtful(item, heard)
+    said = " ".join(w.text for w in heard if re.sub(r"^\W+|\W+$", "", w.text) not in doubtful)
+    return f"{item.title} {item.year or ''} {judged.get('what_happens', '')} {said}"
+
+
+def narration_block(item, heard: list) -> str:
+    if not heard:
+        return ""
+    doubtful = ", ".join(_doubtful(item, heard))
+    return (f"- The narrator says in this clip (automatic transcript, names may be misspelt): "
+            f"\"{' '.join(w.text for w in heard)}\"\n"
+            "- Write about the story the narrator is telling here.\n"
+            + (f"- Never use these words, which may be misheard: {doubtful}. Describe the person or place instead.\n"
+               if doubtful else ""))
+
+
+def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, topic=None, heard: list = ()) -> dict:
     """Draft -> expand options -> lint each -> score -> best. Retries with lint feedback."""
     rng = random.Random(seed)
-    facts = f"{item.title} {item.year or ''} {item.text} {judged.get('what_happens', '')}"
+    facts = source_facts(item, judged, heard)
     if topic:
         facts += f" {topic.title} {topic.why} {topic.facts}"
     feedback = ""
@@ -216,9 +242,9 @@ def write(llm, item, judged: dict, voice: str, seed: int, attempts: int = 3, top
         raw = llm.text(PROMPT.format(posts=CHARTS if item.source == "stats" else FOOTAGE,
                                      beats="" if item.source == "stats" else BEATS,       # charts show none
                                      examples=CHART_EXAMPLES if item.source == "stats" else FOOTAGE_EXAMPLES, voice=voice, title=item.title, year=item.year or "unknown",
-                                     notes=item.text[:900] or "none",
+                                     notes="none" if heard else item.text[:900] or "none",
                                      what=judged.get("what_happens") or "not available",
-                                     topic=topic_block(topic), feedback=feedback), as_json=True)
+                                     topic=narration_block(item, heard) + topic_block(topic), feedback=feedback), as_json=True)
         if raw is None:                  # no model, or the call failed
             break
         data = parse_json(raw)

@@ -118,7 +118,9 @@ class Agent:
                 log.info("judge rejected %.0f-%.0fs: %s", m.start, m.end, verdict.get("reason"))
                 continue
             seed = seed_for(ch.name, item.source_id, m.start)
-            copy = copywriter.write(self.llm, item, verdict, ch.voice, seed, topic=topic)
+            heard = said if spoken else [w for w in words if w.start >= m.start and w.end <= m.end]
+            copy = copywriter.write(self.llm, item, verdict, ch.voice, seed, topic=topic,
+                                    heard=heard if len(heard) >= 8 else [])      # fewer words tell no story
             if spoken and not item.year and getattr(topic, "kind", "") == "sport" and \
                     copywriter.era_cue_missing({**copy, "beats": []}):
                 spoken = None                    # only the written captions say how old this footage is
