@@ -124,6 +124,6 @@ def resolve(cat: Catalog, cal: Calibrator, cls: str, v: np.ndarray, tau: float =
     check the blueprint's top 3 once the vision model is right often enough to choose.
     """
     best = rank(cat, cls, v, text=text)
-    if best and check:
+    if best and check and best.margin >= MIN_MARGIN:  # else it is refused whatever the check says
         best.same = check(best.photo)
     return best.sku if best and accept(cal.p(best.features)[0], best.margin, tau) else None

@@ -19,6 +19,7 @@ the catalog ([823 questions](#streaming-gear-alone-823-questions)), but the gate
 | `verify.py` | Asks a vision model if a photo and its best match are the same product (Qwen 3.5 9B in Ollama, local) |
 | `matcher.py` | Finds the closest products, scores the chance of being right, names one or says nothing |
 | `measure.py` | The measurement below, written to `report.json` |
+| `crops.py` | Puts the matcher in the replay pipeline: names the crops of a detector that only knows the class ([`--catalog`](../livecart/README.md#naming-products---catalog)) |
 
 ```
 python -m pip install -r livecart/requirements-match.txt
@@ -279,6 +280,45 @@ About the photos:
 
 This too was run with one-off scripts, and neither they nor the list of new photos is in the repo.
 
+## In the pipeline
+
+`crops.py` names the crops of the YOLOE detector, which only knows the class. It was tried on a 60 s video
+made from 24 photos of the first 62 products, 2.5 s each with a slow drift. The products are in the catalog, these photos of them are not.
+**The video is made of still photos, not stream footage, so this checks the connection, not the P2 gate.**
+
+| | |
+| --- | --- |
+| Photos where the detector found the right class | 15 of 24 (none of the 4 webcams) |
+| Crops shown to the matcher | 77 |
+| Crops named, wrong | 12, 0 |
+| Products resolved, wrong | 3, 0 (AirPods Max, Magic Mouse, MX Revolution) |
+
+The AirPods Max came up twice and made one event, as it should: a product makes one per 10 minutes. On the other
+11 photos with the right class the matcher said nothing. The vision model's answers were recorded and replayed: with every
+model loaded at once the laptop ran short of memory.
+
+### How often to expect a missing product
+
+The odds are learned with a share of the questions having their product taken out. At half, as `measure.py`
+asks them, the matcher named nothing in the video. The same 74 crops with other shares, then again with the product
+on screen taken out of the catalog, when every name is wrong:
+
+| Share missing | Named (all right) | Named with the product taken out (all wrong) |
+| --- | --- | --- |
+| 0% | 16 | 10 |
+| 5% | 15 | 7 |
+| **10%** | **12** | **1** |
+| 20% | 12 | 1 |
+| 30% | 9 | 0 |
+| 50% | 0 | 0 |
+
+So the pipeline uses 10%: a wrong product costs more than a missed one. It was chosen on these crops, which come from few
+products (the 12 names are of 4 photos), and the odds had seen the same photos. Without those, 10% named 13, all right, and 3 wrongly.
+
+On all 107 questions from the same catalog, each judged by odds that never saw its product, 10% named 37, none wrong
+(26 without the vision model). With the product taken out it named 12 of 106, all wrong. So about 1 in 9 products
+that are missing would still get a wrong name.
+
 ## The first 208 photos: DINOv2 picking
 
 These results are from the first version (commit 675f957), where DINOv2 picked from SigLIP2's candidates.
@@ -357,4 +397,4 @@ is weak evidence between look-alikes.
 - The vision model stands in for Qwen2.5-VL-7B, on pictures shrunk to 384 px. Its question was settled
   on eight of these same photo pairs. It takes 5 to 6 s a pair on an M4 laptop, far too slow for live use there.
 - Only the best candidate is checked, not the blueprint's top 3.
-- Not built: feeds, Qdrant, priors, and voting over time.
+- Not built: feeds, Qdrant and priors.
