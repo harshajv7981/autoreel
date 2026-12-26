@@ -3,12 +3,13 @@ import json
 
 import pytest
 
-from autoreel import ranking, sources, speech
+from autoreel import copywriter, ranking, sources, speech
 from autoreel.agent import Agent
 from autoreel.compose.ass import build_ass
 from autoreel.config import Cfg, load_config
 from autoreel.db import DB
 from autoreel.review import write_review_page
+from autoreel.sources import SourceItem
 from autoreel.speech import Word
 
 
@@ -201,3 +202,57 @@ def test_rankings_drop_the_whole_film_when_a_blocked_word_is_heard_once(talking,
     assert ranking.candidates(agent, ch, theme, 2, [3, 4])
     talking("The Navy sent planes out to sea again today.", once="Here come the japs.")
     assert ranking.candidates(agent, ch, theme, 2, [3, 4]) == []
+
+
+REEL = SourceItem("internet_archive", "reel", "Universal Newsreel, Release 39", 1962, "", "", "Public domain", "",
+                  text="Mrs. Kennedy christens the submarine Lafayette. 100,000 fans at the soccer final. Outboard race.")
+
+
+class ReelLLM:
+    """Titles the clip after another story on the reel first, then after the one it was told about."""
+    def __init__(self):
+        self.prompts = []
+
+    def text(self, prompt, as_json=False):
+        self.prompts.append(prompt)
+        wrong = len(self.prompts) == 1
+        return json.dumps({"options": [{
+            "hook_line1": "100,000 fans" if wrong else "One boat flips", "hook_line2": "turn out" if wrong else "in 1962",
+            "keyword": "fans" if wrong else "flips",
+            "title": "100,000 fans at the 1962 soccer final" if wrong else "The 1962 boat race where one flips"}],
+            "description": "Old newsreel footage from 1962 of racing boats on a lake.",
+            "beats": ["This newsreel is from 1962", "One of the boats flips over"]})
+
+
+def test_title_follows_the_narration_not_another_story_on_the_reel():
+    llm = ReelLLM()
+    heard = say("The drivers bend to their boats and one of the boats flips.", 0)
+    copy = copywriter.write(llm, REEL, {"what_happens": "a speedboat on a lake"}, "plain", 1, heard=heard)
+    assert "one of the boats flips" in llm.prompts[0]
+    assert "Lafayette" not in llm.prompts[0]                    # another story's notes only mislead
+    assert copy["title"] == "The 1962 boat race where one flips"
+
+
+def test_misheard_names_stay_out_of_titles():
+    heard = say("Jimmy shot the ball past Danny and into the net of the goal.", 0)
+    facts = copywriter.source_facts(REEL, {"what_happens": "a goal"}, heard)
+    assert "Danny" not in facts and "ball" in facts and "Lafayette" not in facts
+
+
+def test_the_model_is_told_which_words_may_be_misheard():
+    heard = say("The keeper let Danny shoot the ball right into the open net.", 0)
+    llm = ReelLLM()
+    copywriter.write(llm, REEL, {"what_happens": "a goal"}, "plain", 1, attempts=1, heard=heard)
+    assert "Never use these words, which may be misheard: Danny" in llm.prompts[0]
+
+
+def test_silent_clips_still_use_the_source_notes():
+    assert "Lafayette" in copywriter.source_facts(REEL, {"what_happens": "a crowd"}, [])
+
+
+def test_agent_gives_the_copywriter_the_clips_own_words(talking, monkeypatch):
+    cfg = talking("The Navy sent Danny out to sea again today.")
+    seen, write = [], copywriter.write
+    monkeypatch.setattr(copywriter, "write", lambda *a, **k: seen.append(k.get("heard")) or write(*a, **k))
+    Agent(cfg, DB(cfg.paths.state_db)).fill_channel(cfg.channels[0])
+    assert " ".join(w.text for w in seen[0]) == "The Navy sent Danny out to sea again today."

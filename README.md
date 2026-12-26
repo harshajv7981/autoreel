@@ -127,6 +127,8 @@ narration are captioned with what the narrator says, in place of the written fac
   film is skipped, rankings included. Whisper can still mishear every one of them, so listen before approving.
 * **Check the names:** Whisper gets names wrong. The review page shows the transcript and lists doubtful words and
   names the source never mentions; Telegram lists them too. There's no caption editor: reject a clip that's wrong.
+* **Titles:** a newsreel holds several stories, so a narrated clip's title, hook and description may only use names
+  and numbers from that clip, not from the notes for the whole reel.
 * **Dating the footage:** the then-to-now timeline is always shown when the film's year is known.
 
 ## Cricket & football stat Shorts
