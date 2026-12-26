@@ -3,7 +3,8 @@
 P2 of the [blueprint](live-commerce-agent-blueprint.md) must name the exact product in a crop
 or say nothing. In so far: comparing pictures, reading printed text and
 a side-by-side check by a vision model, on a small catalog of real photos.
-**It does not pass the P2 gate yet.**
+**It does not pass the P2 gate yet:** on photos of streaming gear it meets all three targets when every product is in
+the catalog ([823 questions](#streaming-gear-alone-823-questions)), but the gate needs crops from video.
 
 ## What's built
 
@@ -193,8 +194,8 @@ The range comes from redrawing the products, so another mix of products could st
 - **The pass hides two opposite errors:** too cautious on streaming gear, slightly too sure on the new products.
 - **Confidence doesn't carry over to other kinds of product.** Learned on streaming gear alone and used on the new products,
   ECE is 0.091. When it says about 75% it is right 44% of the time. So each new category needs labelled photos of its own.
-- **Streaming gear alone is still undecided.** Learned and used on gear only, ECE is 0.039, where exactly right chances
-  would score 0.035 (range 0.025 to 0.079). That needs more photos of gear, not of other things.
+- **Streaming gear alone was undecided here.** Learned and used on gear only, ECE is 0.039, where exactly right chances
+  would score 0.035 (range 0.025 to 0.079). That needed more photos of gear, not of other things (next section).
 - It named 312 products, 2 wrong (an iPod nano as an iPod mini, a Canon 550D as a 500D), with coverage 0.263. The new
   products are not streaming gear, so they judge confidence only, not the precision and coverage gates.
 
@@ -216,6 +217,67 @@ Two things to know about the photos:
   out. Others may remain, and each would count against the matcher.
 
 This was run with one-off scripts, and neither they nor the list of new photos is in the repo.
+
+## Streaming gear alone, 823 questions
+
+**Its stated chances hold (ECE 0.017, target 0.03), as long as they are learned on gear. Headsets are the exception.**
+
+2,020 more Commons photos of gear were downloaded and sorted by eye. 477 were kept, showing 103 products from 203
+uploaders; 70 of the products are new. With the first 352 that makes 829 photos of 132 products. The rules were written
+before any new photo was seen, and the picks were final before any vector, text or match was computed. The method is
+the one above, but with gear only, both in the catalog and for learning the confidence.
+
+| Every product in the catalog | Target | Result |
+| --- | --- | --- |
+| ECE | 0.03 or less | **0.017** (0.025 if its chances were exactly right; 95% range 0.019 to 0.057) |
+| Precision when it names a product | 0.95 or more | **0.993** (299 of 301) |
+| Coverage | 0.30 or more | **0.365** |
+
+0.017 is a little lucky: exactly right chances usually score more on this many questions. As before, the range comes from redrawing
+the products, so another mix could still land over 0.03.
+
+| It says about | 0% | 17% | 24% | 36% | 45% | 56% | 65% | 76% | 85% | 97% |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| It is right | 0% | 17% | 33% | 42% | 43% | 54% | 71% | 71% | 85% | 98% |
+| Questions | 2 | 6 | 9 | 26 | 46 | 52 | 62 | 89 | 117 | 414 |
+
+The same answers, by class:
+
+| | Questions | Says, is right | ECE | ECE if its chances were exactly right (95% are under) | Named, wrong | Coverage |
+| --- | --- | --- | --- | --- | --- | --- |
+| Controllers | 336 | 84%, 83% | 0.038 | 0.038 (0.055) | 141, 0 | 0.418 |
+| Mice | 160 | 80%, 86% | 0.081 | 0.063 (0.089) | 46, 0 | 0.287 |
+| Keyboards | 151 | 71%, 77% | 0.071 | 0.073 (0.102) | 26, 0 | 0.172 |
+| **Headsets** | 96 | **85%, 71%** | **0.166** | 0.064 (0.094) | 36, 2 | 0.375 |
+| Microphones | 52 | 90%, 90% | 0.043 | 0.064 (0.100) | 27, 0 | 0.519 |
+| Webcams | 28 | 95%, 96% | 0.018 | 0.031 (0.063) | 25, 0 | 0.862 |
+
+- **Headsets are overconfident**, by more than chance explains. In 24 of its 28 misses it picked another model by the same maker: Shokz
+  OpenRun and OpenRun Pro 2, OpenFit and OpenFit 2, the Galaxy Buds, AirPods. Both wrong names are Shokz too. The vision model
+  doesn't help there: it said "same product" for 75% of the wrong headset picks, against 58% in the other classes. This
+  breakdown of the misses was not planned, and nothing has been changed because of it.
+- **Mice and keyboards fall short of 0.30 coverage on their own.** The target is met by the classes together.
+- **The confidence has to be learned on the right products.** On the new photos, it scores 0.068 when learned on the first 352 only, and
+  0.055 when learned on the mix of the section above. Both are worse than chance explains (95% are under 0.046 and 0.050).
+
+With products missing, confidence learned at each rate:
+
+| Questions whose product is missing | Questions | Named, wrong | Precision | Coverage | ECE | ECE if its chances were exactly right |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2.3% | 842 | 284, 4 | 0.986 | 0.342 | 0.019 | 0.027 |
+| 4.0% | 857 | 274, 4 | 0.985 | 0.330 | 0.027 | 0.027 |
+| 9.2% | 906 | 245, 6 | 0.976 | **0.292** | 0.023 | 0.028 |
+
+So all three targets hold up to about 4% missing, and coverage is just under its target at 9%. The plan was 3%, 5% and
+10%; the fixed draw came out a little lower.
+
+About the photos:
+
+- Two pairs of photos showed one scene under two uploader names, so those two products were left out. Copies of the first 352 photos
+  were looked for and left out too.
+- A few products are families: Microsoft LifeCam and IntelliMouse, and the AKG K24x headphones.
+
+This too was run with one-off scripts, and neither they nor the list of new photos is in the repo.
 
 ## The first 208 photos: DINOv2 picking
 
