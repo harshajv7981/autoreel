@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livecart demo</title>
+<style>
+:root { --ground: #e9edf0; --card: #fff; --ink: #10202b; --soft: #536571; --line: #cdd6dc; --tag: #ffd93b; color-scheme: light; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid #1769e0; outline-offset: 2px; }
+header, main, footer { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+header { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; align-items: baseline; padding-block: 20px 16px; }
+header strong { font-size: 22px; letter-spacing: -.02em; }
+header span, .soft { color: var(--soft); }
+h1, h2, p { margin: 0; text-wrap: balance; }
+h2 { font-size: 17px; font-weight: 600; }
+
+#watch { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+#stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; }
+video { width: 100%; height: 100%; display: block; }
+#boxes { position: absolute; inset: 0; pointer-events: none; }
+.box { position: absolute; border: 2px solid #ffffffd9; box-shadow: 0 0 0 1px #0008; border-radius: 3px; }
+.box span { position: absolute; left: -2px; bottom: 100%; padding: 1px 7px; background: #10202bcc; color: #fff; font-size: 13px; white-space: nowrap; border-radius: 3px 3px 0 0; }
+.box.named { border: 3px solid var(--tag); }
+.box.named span { left: -3px; background: var(--tag); color: var(--ink); font-weight: 600; font-size: 15px; }
+#pop { position: absolute; top: 16px; right: 16px; display: flex; gap: 12px; align-items: center; width: 270px; padding: 10px; text-align: left; background: var(--card); border: 0; border-radius: 6px; box-shadow: 0 8px 28px #0006; animation: in .35s cubic-bezier(.2, .9, .3, 1); }
+@keyframes in { from { transform: translateX(110%); } }
+#pop img, .item img { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; flex: none; }
+.who { min-width: 0; line-height: 1.3; }
+.who b { display: block; font-weight: 600; }
+.who small { font-size: 14px; color: var(--soft); }
+
+#marks { position: relative; height: 34px; margin-top: 12px; border-top: 3px solid var(--line); }
+#done { position: absolute; top: -3px; left: 0; height: 3px; background: var(--ink); }
+#marks button { position: absolute; top: -9px; padding: 14px 6px 0 0; border: 0; background: none; font-size: 14px; line-height: 20px; white-space: nowrap; }
+#marks button::before { content: ""; position: absolute; top: 0; left: 0; width: 5px; height: 15px; background: var(--ink); border-radius: 1px; }
+#marks button.on::before { background: var(--tag); outline: 1px solid var(--ink); }
+
+#list { display: grid; gap: 10px; margin-top: 12px; }
+.item { display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.item:hover { border-color: var(--ink); }
+
+#product { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+#back { grid-column: 1 / -1; justify-self: start; padding: 6px 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+#hero { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--card); border-radius: 6px; display: block; }
+#thumbs { display: flex; gap: 8px; margin: 10px 0 6px; }
+#thumbs button { padding: 0; border: 2px solid transparent; border-radius: 5px; background: none; line-height: 0; }
+#thumbs button[aria-pressed=true] { border-color: var(--ink); }
+#thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 3px; }
+#product h1 { font-size: 40px; line-height: 1.1; letter-spacing: -.025em; margin: 2px 0 20px; }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0 12px; }
+.acts button { padding: 12px 20px; border: 1px solid var(--ink); border-radius: 6px; background: none; font-weight: 600; }
+.acts #shop { background: var(--tag); }
+small, #cr { font-size: 14px; }
+footer { padding-block: 40px 32px; color: var(--soft); }
+footer li { overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  header, main, footer { padding-inline: 16px; }
+  #watch, #product { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  #product h1 { font-size: 32px; }
+  #marks button { font-size: 0; padding-right: 20px; }  /* the names would overlap; the list below has them */
+  #pop { top: 8px; right: 8px; width: auto; padding: 6px 10px; }
+  #pop img { width: 36px; height: 36px; }
+  .box span, .box.named span { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { #pop { animation: none; } }
+</style>
+</head>
+<body>
+<header><strong>Livecart</strong><span>Replay of a recorded run. Shop links are samples.</span></header>
+<main>
+  <section id="watch">
+    <div>
+      <div id="stage">
+        <video controls muted playsinline preload="auto" controlslist="nofullscreen nodownload" disablepictureinpicture></video>
+        <div id="boxes" aria-hidden="true"></div>
+        <button id="pop" hidden></button>
+      </div>
+      <div id="marks"><div id="done"></div></div>
+    </div>
+    <div>
+      <h2>Spotted so far</h2>
+      <p class="soft" id="none">Press play. Products appear here when they are recognised.</p>
+      <div id="list" aria-live="polite"></div>
+    </div>
+  </section>
+  <section id="product" hidden>
+    <button id="back">Back to the video</button>
+    <div><img id="hero" alt=""><div id="thumbs"></div><p class="soft" id="cr"></p></div>
+    <div>
+      <p class="soft" id="maker"></p>
+      <h1 id="name" tabindex="-1"></h1>
+      <p id="seen"></p>
+      <div class="acts"><button id="shop">Shop this product</button><button id="replay">Watch the moment</button></div>
+      <p class="soft" id="note" role="status"></p>
+      <small class="soft">Sample disclosure: we may earn a commission if you buy through this link.</small>
+    </div>
+  </section>
+</main>
+<footer><details id="credits"><summary>Photo credits</summary><ul></ul></details></footer>
+<script>
+const D = /*DATA*/null;
+const $ = s => document.querySelector(s), video = $("video"), POP_MS = 5000;
+const by = Object.fromEntries(D.products.map(p => [p.sku, p]));
+const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const put = (sel, text) => { $(sel).textContent = text; };
+const card = p => [el("img", { src: p.photos[0].src, alt: "" }),
+  el("span", { className: "who" }, el("b", { textContent: `${p.maker} ${p.name}` }), el("small", { textContent: `Spotted at ${clock(p.first_ms)}` }))];
+const go = p => () => { location.hash = p.sku; };
+const seek = ms => { video.currentTime = ms / 1000; };
+
+// a blob, since Safari won't play a video from a data: address
+const [kind, body] = D.video.split(",");
+video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(body), c => c.charCodeAt(0))], { type: kind.slice(5, -7) }));
+
+const items = D.products.map(p => { const b = el("button", { className: "item", hidden: true, onclick: go(p) }, ...card(p)); $("#list").append(b); return b; });
+let marks = [];
+video.onloadedmetadata = () => {
+  marks = D.products.map(p => { const b = el("button", { textContent: p.name, onclick: () => seek(p.first_ms) });
+    b.style.left = `${p.first_ms / video.duration / 10}%`; $("#marks").append(b); return b; });
+};
+
+// everything on screen follows the video's time, so seeking backwards works too
+let frameShown, popShown, boxes = [];
+function draw() {
+  const t = Math.round(video.currentTime * 1000);
+  if (video.videoWidth) {
+    const at = D.frames.findLastIndex(f => f[0] <= t);
+    if (at !== frameShown) {
+      frameShown = at;
+      const later = D.frames[at + 1]?.[1] ?? [];
+      boxes = (D.frames[at]?.[1] ?? []).map(b => {
+        const [, , , , cls, sku] = b;
+        const e = el("div", { className: sku ? "box named" : "box" }, el("span", { textContent: sku ? by[sku].name : cls.replaceAll("_", " ") }));
+        // the same thing in the next frame looked at: the box glides there, since the detector looks only a few times a second
+        return [e, b, later.find(n => n[4] === cls && [0, 1, 2, 3].every(i => Math.abs(n[i] - b[i]) < 60)) ?? b];
+      });
+      $("#boxes").replaceChildren(...boxes.map(b => b[0]));
+    }
+    const [from, to] = [D.frames[at]?.[0], D.frames[at + 1]?.[0]], part = to ? (t - from) / (to - from) : 0;
+    for (const [e, b, n] of boxes)
+      ["left", "top", "width", "height"].forEach((side, i) => { e.style[side] = `${100 * (b[i] + (n[i] - b[i]) * part) / (i % 2 ? video.videoHeight : video.videoWidth)}%`; });
+    $("#done").style.width = `${t / video.duration / 10}%`;
+  }
+  D.products.forEach((p, i) => { items[i].hidden = p.ms > t; marks[i]?.classList.toggle("on", p.ms <= t); });
+  $("#none").hidden = D.products.some(p => p.ms <= t);
+  const p = D.products.findLast(p => p.ms <= t && t < p.ms + POP_MS);
+  if (p !== popShown) {
+    popShown = p;
+    $("#pop").hidden = !p;
+    if (p) { $("#pop").replaceChildren(...card(p)); $("#pop").onclick = go(p); }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+
+function photo(p, i) {
+  const q = p.photos[i];
+  $("#hero").src = q.src; $("#hero").alt = `${p.maker} ${p.name}`;
+  put("#cr", `Photo: ${q.author}, ${q.licence}`);
+  [...$("#thumbs").children].forEach((b, n) => b.setAttribute("aria-pressed", n === i));
+}
+function route() {
+  const p = by[location.hash.slice(1)];
+  $("#watch").hidden = !!p; $("#product").hidden = !p;
+  if (!p) return;
+  video.pause();
+  put("#maker", p.maker); put("#name", p.name); put("#note", "");
+  put("#seen", `First seen in the video at ${clock(p.first_ms)}, recognised ${((p.ms - p.first_ms) / 1000).toFixed(1)} seconds of video later.`);
+  $("#thumbs").replaceChildren(...p.photos.map((q, i) => { const b = el("button", { onclick: () => photo(p, i) }, el("img", { src: q.src, alt: "" })); b.setAttribute("aria-label", `Photo ${i + 1}`); return b; }));
+  photo(p, 0);
+  $("#shop").onclick = () => put("#note", "This is where the shop link goes. No shop is connected in this demo.");
+  $("#replay").onclick = () => { seek(p.first_ms); location.hash = ""; video.play(); };
+  scrollTo(0, 0); $("#name").focus();
+}
+$("#back").onclick = () => { location.hash = ""; };
+addEventListener("hashchange", route); route();
+
+const seenCredits = [...D.credits, ...D.products.flatMap(p => p.photos)];
+$("#credits ul").append(...seenCredits.map(c => el("li", {}, el("a", { href: /^https:/.test(c.page) ? c.page : "#", textContent: c.title, rel: "noreferrer" }), ` by ${c.author}, ${c.licence}`)));
+$("#credits").append(el("p", { textContent: "In the video, photos are resized, framed on a plain colour and moved slightly." }));
+</script>
+</body>
+</html>

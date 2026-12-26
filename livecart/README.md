@@ -27,6 +27,7 @@ livecart/
     harness/refpipe/       reference pipeline: sampler, dedup, oracle, tracker, score-bug reader, vote, events
     harness/trace.py       wall-clock stage tracer, written to trace.jsonl (never hashed)
     harness/report.py      report.json and report.md for one run
+    harness/demo.py        one web page that plays a recorded run, for showing it to people
     harness/check.py       determinism checker: N runs, first differing line and frame
     harness/sweep.py       config sweep: one run per config, frames kept and events found side by side
     harness/gate.py        the P0 gate, end to end, on given or synthetic recordings
@@ -706,6 +707,18 @@ recording folders, `--labels` and `--ledger` instead to gate real ones. CI runs 
 | Corpus and labels | every recording passes its hash and rights checks and every label its validators; on a real corpus also double labels agree, the splits are frozen and the coverage targets are met (synthetic: validity only) |
 
 On a 4-core machine the synthetic gate takes about 2 minutes.
+
+## Demo page
+
+```
+python -m livecart.bench.harness.demo RUN_DIR --video FILE.mp4 --catalog PHOTOS_DIR --out demo.html
+```
+
+One HTML file that plays a run already made with `--catalog`: the video, the detector's boxes, and
+each product popping up at the media time its event resolved, with a sample product page behind it.
+Boxes glide between the frames the detector looked at. It is a replay, says so on the page, and its
+shop button is a placeholder. The file holds the video and catalog photos, so keep it out of this
+repo; `--credits` lists the people whose photos appear in the video.
 
 ## Labels
 
