@@ -17,6 +17,8 @@ def main(argv=None) -> None:
     ap.add_argument("--labels", type=Path, required=True, help="folder with products.jsonl and goals.jsonl")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--config", type=Path, help="JSON overrides of the default settings")
+    ap.add_argument("--catalog", type=Path,
+                    help="measured photo folder (match/measure.py) that names the products the detector can't")
     ap.add_argument("--faults", type=Path, help="fault schedule to apply when reading from disk")
     ap.add_argument("--fault-stream", help="the schedule's stream id (default: the recording id)")
     ap.add_argument("--code-version", help="override the git commit recorded in the run manifest")
@@ -30,8 +32,13 @@ def main(argv=None) -> None:
     for spec in args.recordings:
         rec, _, url = spec.partition("=")
         inputs.append(StreamInput(Path(rec), args.labels, url or None, schedule, args.fault_stream))
+    matcher = None
+    if args.catalog:
+        from ...match.crops import CropMatcher  # needs livecart/requirements-match.txt
+
+        matcher = CropMatcher(args.catalog)
     result = run(inputs, args.out, load_config(args.config), args.code_version, workers=args.workers,
-                 inject_wallclock=args.inject_wallclock, ready_file=args.ready_file)
+                 inject_wallclock=args.inject_wallclock, ready_file=args.ready_file, matcher=matcher)
     print(json.dumps(result, indent=2))
 
 

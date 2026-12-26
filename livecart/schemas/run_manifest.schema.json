@@ -20,6 +20,10 @@
     "config_sha256": {
       "$ref": "defs.schema.json#/$defs/sha256"
     },
+    "catalog_sha256": {
+      "$ref": "defs.schema.json#/$defs/sha256",
+      "description": "The product catalog, only when crops were matched against one"
+    },
     "code_version": {
       "type": "string",
       "pattern": "^[0-9a-f]{40}(-dirty-[0-9a-f]{64})?$",

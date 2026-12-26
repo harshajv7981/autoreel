@@ -10,6 +10,10 @@ tie), then score changes the score bug shows on that frame, then detections.
 Crops qualify for the vote by the labels' flags (qualify.source "labels", P0) or by
 the pixel gates in qualify.py (source "pixels", P1).
 
+With a matcher (match/crops.py, P2) a qualified crop whose detector gave no SKU is
+matched against the catalog, and votes only if that names one. A track that has voted
+one through keeps it, so its later crops aren't matched again.
+
 Score changes come from the labels (score_bug.source "labels", P0) or from reading
 the bug in every sampled frame (source "reader", P1; see scorebug.py).
 
@@ -69,6 +73,7 @@ from .frames import (
     decode_crop,
     decode_full,
     decode_half_rgb,
+    decode_rgb,
     decode_segment,
     decode_segment_colour,
 )
@@ -92,6 +97,7 @@ class StreamInput:
 class Track:
     crops: deque = field(default_factory=deque)  # (sku, media_ms, shot)
     first_ms: dict = field(default_factory=dict)  # sku -> media time of its first crop
+    named: str | None = None  # the SKU the matcher's crops voted through
 
 
 @dataclass
@@ -147,7 +153,7 @@ def _read_labels(labels_dir: Path, recording_id: str) -> tuple[list[dict], list[
     return load("products.jsonl", "product_label"), load("goals.jsonl", "goal_label")
 
 
-def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> StreamResult:
+def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None, matcher=None) -> StreamResult:
     tracer = tracer or NullTracer()
     rec_dir = Path(inp.rec_dir)
     manifest = json.loads((rec_dir / "manifest.json").read_bytes())
@@ -227,7 +233,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             else:
                 return
 
-    def on_frame(s, change: scorebug.Change | None = None, full=None, half=None) -> None:
+    def on_frame(s, change: scorebug.Change | None = None, full=None, half=None, rgb=None) -> None:
         advance(s.media_ms)
         while bug_q and bug_q[0].media_ms <= s.media_ms:
             fire_goal(bug_q.popleft(), s.media_ms)
@@ -282,16 +288,24 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                     counts[f"gate_{det.cls}_{'tp' if ok and clean else 'fp' if ok else 'fn' if clean else 'tn'}"] += 1
             else:
                 ok = clean
-            if det.sku_id is None or not ok:
+            if not ok or (det.sku_id is None and matcher is None):
                 continue
-            counts["qualified_crops"] += 1
             tr = tracks.setdefault((key, epoch), Track(deque(maxlen=vote["window"])))
-            if det.sku_id not in tr.first_ms:
-                tr.first_ms[det.sku_id] = s.media_ms
-                eid = ids.product_event_id(stream, det.sku_id, s.media_ms, bucket)
+            sku = det.sku_id or tr.named
+            if sku is None:
+                sku = matcher.name(det.cls, rgb[y : y + h, x : x + w])
+                counts["match_asked"] += 1
+                counts["match_named"] += sku is not None
+            if sku is None:
+                continue
+            detections[-1]["sku_id"] = sku
+            counts["qualified_crops"] += 1
+            if sku not in tr.first_ms:
+                tr.first_ms[sku] = s.media_ms
+                eid = ids.product_event_id(stream, sku, s.media_ms, bucket)
                 for _ in range(storm):
-                    store.create(eid, "product", det.sku_id, s.media_ms, "first_crop")
-            tr.crops.append((det.sku_id, s.media_ms, s.shot))
+                    store.create(eid, "product", sku, s.media_ms, "first_crop")
+            tr.crops.append((sku, s.media_ms, s.shot))
             top, hits = Counter(c[0] for c in tr.crops).most_common(1)[0]
             if hits < vote["min_hits"]:
                 continue
@@ -300,10 +314,13 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             span = mine[-1][1] - mine[0][1]
             if shots < vote["min_shots"] and span < vote["min_span_ms"]:
                 continue
+            if det.sku_id is None:
+                tr.named = top
             eid = ids.product_event_id(stream, top, tr.first_ms[top], bucket)
             for _ in range(storm):
                 store.move(eid, "CANDIDATE", "CONFIRMED", s.media_ms, "vote_passed")
-                store.move(eid, "CONFIRMED", "RESOLVED", s.media_ms, detector.gate_reason)
+                store.move(eid, "CONFIRMED", "RESOLVED", s.media_ms,
+                           "match_gate" if det.sku_id is None else detector.gate_reason)
 
     it = iter(segments)
     while True:
@@ -340,6 +357,7 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
             crops = decode_crop(seg.data, layout.crop) if reading else None
             fulls = decode_full(seg.data, width, height) if pixels else None
             halves = decode_half_rgb(seg.data, width, height) if detector.needs_half_rgb else None
+            wholes = decode_rgb(seg.data, width, height) if matcher is not None else None
             heard = decode_audio(seg.data, AUDIO_RATE) if audio is not None else None
         if heard is not None:
             # media time of the first sample: the segment's start plus the audio's offset
@@ -349,7 +367,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
 
         if crops is not None and [c[0] for c in crops] != [d[0] for d in decoded]:
             raise RuntimeError(f"{stream} segment {seg.index}: the bug crop decoded different frames")
-        for extra, what in ((fulls, "full frames"), (halves, "half-resolution frames")):
+        for extra, what in ((fulls, "full frames"), (halves, "half-resolution frames"),
+                            (wholes, "full colour frames")):
             if extra is not None and [c[0] for c in extra] != [d[0] for d in decoded]:
                 raise RuntimeError(f"{stream} segment {seg.index}: the {what} decoded different frames")
         with tracer.span(stream, "process", seg.index):
@@ -377,7 +396,8 @@ def run_stream(inp: StreamInput, cfg: dict, tracer: Tracer | None = None) -> Str
                     counts["score_bug_unreadable"] += read is None
                     change = stable.feed(read)
                 on_frame(s, change, fulls[i][1] if fulls is not None else None,
-                         halves[i][1] if halves is not None else None)
+                         halves[i][1] if halves is not None else None,
+                         wholes[i][1] if wholes is not None else None)
     advance(None)
 
     audio_surges: list[dict] = []
@@ -454,7 +474,8 @@ def run_manifest(inputs: list[StreamInput], cfg: dict, version: str) -> dict:
 
 
 def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None = None,
-        workers: int | None = None, inject_wallclock: bool = False, ready_file: Path | None = None) -> dict:
+        workers: int | None = None, inject_wallclock: bool = False, ready_file: Path | None = None,
+        matcher=None) -> dict:
     """Run every stream and write the outputs. Returns {"events_sha256", "frames_sha256",
     "summary"}.
 
@@ -464,10 +485,14 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
     field to every transition, which is exactly the mistake the checker must catch.
     ready_file: touched once everything is loaded, just before the streams start, so a
     checker can start the re-streamer only when this process is ready to pull.
+    matcher: names the crops the detector can't (match/crops.py's CropMatcher, or anything
+    with its name() and sha256). Its catalog's hash goes in the run manifest.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     head = run_manifest(inputs, cfg, version or code_version())
+    if matcher is not None:
+        head["catalog_sha256"] = matcher.sha256
     if len(set(head["streams"])) != len(inputs):
         raise ValueError("each recording may appear once per run")
     if workers is None:
@@ -479,9 +504,9 @@ def run(inputs: list[StreamInput], out_dir: Path, cfg: dict, version: str | None
         Path(ready_file).touch()
     if workers > 1 and len(inputs) > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda i: run_stream(i, cfg, tracer), inputs))
+            results = list(pool.map(lambda i: run_stream(i, cfg, tracer, matcher), inputs))
     else:
-        results = [run_stream(i, cfg, tracer) for i in inputs]
+        results = [run_stream(i, cfg, tracer, matcher) for i in inputs]
     wall_us = tracer.rel_us(time.monotonic_ns())
     transitions = sorted((t for r in results for t in r.transitions),
                          key=lambda t: (t["media_ms"], t["stream"], t["seq"]))

@@ -18,9 +18,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-import numpy as np
-
-from .measure import NAMES, ask
+from .measure import ask, load
 
 MODEL = "qwen3.5:9b"
 SIDE = 384  # pixels; at 960 it took ten times as long
@@ -59,12 +57,9 @@ def compare(a: Path, b: Path) -> float:
 
 
 def main(folder: Path) -> None:
-    photos = [json.loads(line) for line in (folder / "photos.jsonl").read_text().splitlines()]
-    text, out = folder / "text.json", folder / "same.json"
-    lines = json.loads(text.read_text()) if text.exists() else None
-    with np.load(folder / "vectors.npz", allow_pickle=False) as f:
-        _, rows, _ = ask(photos, f["v"], lines, json.loads(NAMES.read_text()))
-    same = json.loads(out.read_text()) if out.exists() else {}
+    photos, v, text, names, same = load(folder)
+    _, rows, _ = ask(photos, v, text, names)
+    out, same = folder / "same.json", same or {}
     todo = sorted({r[3] for r in rows} - set(same))
     for n, pair in enumerate(todo, 1):
         a, b = pair.split("|")

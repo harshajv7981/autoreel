@@ -127,10 +127,18 @@ def decode_full(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tup
 
 def decode_half_rgb(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
     """[(ms, (h/2) x (w/2) x 3 RGB)], for detectors that look at colour (detector.py)."""
-    hw, hh = w // 2, h // 2
+    return decode_rgb(data, w // 2, h // 2, ffmpeg)
+
+
+def decode_rgb(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list[tuple[int, np.ndarray]]:
+    """[(ms, h x w x 3 RGB)], scaled to that size.
+
+    shortcut: holds every frame of the segment, about 370 MB for 2 s of 1080p30 at full size;
+    decode only the kept frames before matching several such streams at once.
+    """
     cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-threads", "1",
            "-fflags", "+bitexact", "-flags", "+bitexact", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0",
-           "-vf", f"scale={hw}:{hh}:flags=area+accurate_rnd+bitexact,showinfo", "-f", "rawvideo",
+           "-vf", f"scale={w}:{h}:flags=area+accurate_rnd+bitexact,showinfo", "-f", "rawvideo",
            "-pix_fmt", "rgb24", "pipe:1"]
     proc = subprocess.run(cmd, input=data, capture_output=True)
     err = proc.stderr.decode("utf-8", errors="replace")
@@ -138,13 +146,13 @@ def decode_half_rgb(data: bytes, w: int, h: int, ffmpeg: str = "ffmpeg") -> list
         raise DecodeError(f"ffmpeg failed ({proc.returncode}): {err[-2000:]}")
     tb = _TB.search(err)
     pts = [int(m.group(2)) for m in _PTS.finditer(err)]
-    if tb is None or len(proc.stdout) != len(pts) * hw * hh * 3:
+    if tb is None or len(proc.stdout) != len(pts) * w * h * 3:
         raise DecodeError(f"decoded {len(proc.stdout)} bytes for {len(pts)} frames")
     if not pts:
         return []
     base = Fraction(int(tb.group(1)), int(tb.group(2)))
     first = min(pts)
-    frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), hh, hw, 3)
+    frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(len(pts), h, w, 3)
     return sorted(((round((p - first) * base * 1000), frames[i]) for i, p in enumerate(pts)), key=lambda f: f[0])
 
 

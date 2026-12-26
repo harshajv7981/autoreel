@@ -49,9 +49,11 @@ def ece(p: np.ndarray, correct: np.ndarray, bins: int = 10) -> float:
 
 
 def ask(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None = None,
-        names: dict[str, list[str]] | None = None, seed: str = "") -> tuple[np.ndarray, list, list[bool]]:
+        names: dict[str, list[str]] | None = None, seed: str = "",
+        same: dict[str, float] | None = None) -> tuple[np.ndarray, list, list[bool]]:
     """Every question put to the matcher: which photos were the catalog, the answers as (photo, was its
-    product in the catalog, best candidate, the two files to compare), and that flag where there was no candidate."""
+    product in the catalog, best candidate, the two files to compare), and that flag where there was no candidate.
+    `same` is the vision model's answers for those pairs."""
     sku = np.array([p["sku_id"] for p in photos])
     cls = np.array([p["class"] for p in photos])
     in_cat = split(photos, seed)
@@ -66,6 +68,9 @@ def ask(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None = N
                 silent.append(known)
             else:
                 rows.append((i, known, best, f"{photos[i]['file']}|{photos[of[best.photo]]['file']}"))
+    if same:
+        for r in rows:
+            r[2].same = same[r[3]]
     return in_cat, rows, silent
 
 
@@ -73,10 +78,7 @@ def measure(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None
             names: dict[str, list[str]] | None = None, same: dict[str, float] | None = None, seed: str = "") -> dict:
     sku = np.array([p["sku_id"] for p in photos])
     cls = np.array([p["class"] for p in photos])
-    in_cat, rows, silent = ask(photos, v, text, names, seed)
-    if same:
-        for r in rows:
-            r[2].same = same[r[3]]
+    in_cat, rows, silent = ask(photos, v, text, names, seed, same)
     known = np.array([r[1] for r in rows])
     correct = np.array([r[2].sku == sku[r[0]] for r in rows])
     feats = np.array([r[2].features for r in rows])
@@ -111,14 +113,24 @@ def measure(photos: list[dict], v: np.ndarray, text: dict[str, list[str]] | None
     }
 
 
-def main(folder: Path) -> None:
+def load(folder: Path) -> tuple[list[dict], np.ndarray, dict | None, dict, dict | None]:
+    """A PHOTOS_DIR's photos, vectors, text read, product names and vision model answers. Text and answers are
+    None when it has none; names come from its own names.json if it has one, else from this package's."""
     photos = [json.loads(line) for line in (folder / "photos.jsonl").read_text().splitlines()]
     with np.load(folder / "vectors.npz", allow_pickle=False) as f:
         if f["files"].tolist() != [p["file"] for p in photos]:
-            raise SystemExit("vectors.npz doesn't match photos.jsonl: run embed.py again")
-        text, same = (json.loads(p.read_text()) if (p := folder / name).exists() else None
-                      for name in ("text.json", "same.json"))
-        r = measure(photos, f["v"], text, json.loads(NAMES.read_text()), same)
+            raise ValueError("vectors.npz doesn't match photos.jsonl: run embed.py again")
+        v = f["v"]
+    text, names, same = (json.loads(p.read_text()) if (p := folder / name).exists() else None
+                         for name in ("text.json", "names.json", "same.json"))
+    names = names or json.loads(NAMES.read_text())
+    if text is not None and (lost := {p["sku_id"] for p in photos} - set(names)):
+        raise ValueError(f"names.json has no brand and model for {', '.join(sorted(lost)[:5])}")
+    return photos, v, text, names, same
+
+
+def main(folder: Path) -> None:
+    r = measure(*load(folder))
     (folder / "report.json").write_text(json.dumps(r, indent=1) + "\n")
     print(json.dumps(r, indent=1))
     print(f"gates: precision >= 0.95 and coverage >= 0.30 at tau {TAU}, margin {MIN_MARGIN}; ECE <= 0.03")
