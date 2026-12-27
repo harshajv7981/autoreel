@@ -5,17 +5,9 @@ ones you approve on a schedule. It follows what people are reading about today, 
 footage that belongs to that story, tells it with on-screen text (no added voice-over), and every week
 stitches the best moments into a long video.
 
-## What's in this repo
-
-| Folder | What it is | Where it stands |
-|---|---|---|
-| [`autoreel/`](autoreel) | The Shorts agent. Everything below is about it. | Usable; you approve each video |
-| [`affiliate_engine/`](affiliate_engine/PROJECT_STATUS.md) | Affiliate email campaigns with consent and compliance checks (FastAPI, Postgres, Next.js) | Works in simulation; real email goes only to test inboxes you list |
-
-The two run separately, each with its own requirements.
-
 Livecart, which names products in live video, used to be here and now has
-[its own repo](https://github.com/harshajv7981/livecart).
+[its own repo](https://github.com/harshajv7981/livecart). The affiliate email engine is shelved; its code is
+under the tag [`affiliate-engine-shelved`](https://github.com/harshajv7981/autoreel/tree/affiliate-engine-shelved/affiliate_engine).
 
 ## Quick start
 
@@ -348,7 +340,6 @@ autoreel/review.py         review page + Telegram approvals
 autoreel/publisher.py      scheduling + YouTube upload
 templates/hyperframes/     HTML overlay template (+ vendored GSAP)
 tests/                     tests for the Shorts agent, including full cycles and long-form builds
-affiliate_engine/          separate project: affiliate marketing engine
 ```
 
 ## Tests

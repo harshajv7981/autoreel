@@ -230,3 +230,6 @@ music/*
 inbox/**/*.mp4
 __pycache__/
 .pytest_cache/
+
+# Shelved (tag affiliate-engine-shelved); private settings may still sit in this folder locally.
+affiliate_engine/
