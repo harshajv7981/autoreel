@@ -10,10 +10,12 @@ stitches the best moments into a long video.
 | Folder | What it is | Where it stands |
 |---|---|---|
 | [`autoreel/`](autoreel) | The Shorts agent. Everything below is about it. | Usable; you approve each video |
-| [`livecart/`](livecart/README.md) | Spots products and goals in live video, to link them to affiliate pages | Test bench built, detection in progress; not a live service |
 | [`affiliate_engine/`](affiliate_engine/PROJECT_STATUS.md) | Affiliate email campaigns with consent and compliance checks (FastAPI, Postgres, Next.js) | Works in simulation; real email goes only to test inboxes you list |
 
-The three run separately, each with its own requirements.
+The two run separately, each with its own requirements.
+
+Livecart, which names products in live video, used to be here and now has
+[its own repo](https://github.com/harshajv7981/livecart).
 
 ## Quick start
 
@@ -346,8 +348,6 @@ autoreel/review.py         review page + Telegram approvals
 autoreel/publisher.py      scheduling + YouTube upload
 templates/hyperframes/     HTML overlay template (+ vendored GSAP)
 tests/                     tests for the Shorts agent, including full cycles and long-form builds
-docs/                      livecart design: architecture blueprint and P1 plan
-livecart/                  separate project: live video to products and goal moments
 affiliate_engine/          separate project: affiliate marketing engine
 ```
 
