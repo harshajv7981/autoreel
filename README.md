@@ -14,6 +14,9 @@ stitches the best moments into a long video.
 
 The two run separately, each with its own requirements.
 
+Livecart, which names products in live video, used to be here and now has
+[its own repo](https://github.com/harshajv7981/livecart).
+
 ## Quick start
 
 Needs Python 3.10+ and an `ffmpeg` built with libass (see [Setup](#setup-one-time-30-minutes)).
